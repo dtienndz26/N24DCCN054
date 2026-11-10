@@ -95,7 +95,7 @@ public class CustomerPanel extends JPanel {
         addSample("Hồ Gia Nguyễn", "0901234567", "nguyen@gmail.com", "1 Lê Văn Việt, Quận 9, TP.HCM", true);
         addSample("Lâm Quốc Thịnh", "0912345678", "thinh@gmail.com", "2 Man Thiện, Quận 9, TP.HCM", true);
         addSample("Phạm Duy Tiến", "0334455667", "tien@ptit.com", "3 Nguyễn Duy Trinh, Quận 2, TP.HCM", false);
-        addSample("Phạm Thu Dung", "0666777222", "dung@student.com", "4 Hoàng Diệu, Quận 9, TP.HCM", true);
+        addSample("Nguyễn Văn Trường", "0666777222", "dung@student.com", "4 Hoàng Diệu, Quận 9, TP.HCM", true);
         refreshTable();
     }
 
