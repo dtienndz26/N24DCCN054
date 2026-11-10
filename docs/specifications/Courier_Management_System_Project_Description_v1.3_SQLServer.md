@@ -1,14 +1,14 @@
 # COURIER MANAGEMENT SYSTEM
 ## Mô tả chi tiết đồ án (Project Description & Functional Overview)
 
-> **Phiên bản tài liệu:** **1.2 — ĐẶC TẢ HỢP NHẤT / SQL SERVER** (9 phân hệ, 9 bảng dự kiến; đối soát COD; kế thừa, Strategy/DAO/Factory; cập nhật T-SQL và JDBC)  
-> **Ngày cập nhật:** 03/11/2026 (hiệu chỉnh hệ quản trị CSDL theo xác nhận của nhóm)  
+> **Phiên bản tài liệu:** **1.3 — ĐẶC TẢ TINH GỌN / SQL SERVER** (giữ 9 phân hệ, 9 bảng; làm rõ nghiệp vụ, trạng thái, COD và ràng buộc triển khai)  
+> **Ngày cập nhật:** 08/11/2026 (rà soát và đơn giản hóa từ v1.2)  
 > **Loại đồ án:** Kết thúc học phần Lập trình hướng đối tượng (OOP) và Cơ sở dữ liệu (Database)  
 > **Quy mô nhóm:** 4 sinh viên  
 > **Công nghệ:** Java, Java Swing, JDBC, Microsoft SQL Server  
 > **Đối tượng sử dụng:** Một loại người dùng là **Admin**, quản lý mọi nghiệp vụ
 
-> **Cơ sở biên soạn:** Kế thừa bản mô tả thống nhất v1.0 và đối chiếu tài liệu Claude v1.1 (46 trang). Nội dung **người dùng đã quyết định** và **quy ước triển khai đề xuất của v1.2** được phân biệt ở Mục 0 và Mục 14; các công thức/giới hạn kỹ thuật vẫn là mô phỏng, không phải chính sách của đơn vị chuyển phát thật.
+> **Cơ sở biên soạn:** Kế thừa bản mô tả thống nhất v1.0 và đối chiếu tài liệu Claude v1.1 (46 trang). Nội dung **người dùng đã quyết định** và **quy ước triển khai được làm rõ ở v1.3** được phân biệt tại Mục 0 và Mục 14; các công thức/giới hạn kỹ thuật vẫn là mô phỏng, không phải chính sách của đơn vị chuyển phát thật.
 
 ## 0. Kiểm soát phiên bản và quyết định thiết kế
 
@@ -16,7 +16,8 @@
 |---|---|---|
 | 1.0 | Đặc tả 9 phân hệ/9 bảng; sau đó bổ sung COD đối soát và OOP theo Claude | Tài liệu nền |
 | Claude 1.1 | Quy ước Git, lưu ý ràng buộc CSDL, chú ý đa hình thực chất, kế hoạch 7 tuần, ma trận rủi ro | Nguồn đối chiếu |
-| **1.2 (SQL Server)** | Đồng bộ COD với lịch sử phân công, chính sách phương tiện, OOP và kế hoạch; cập nhật toàn bộ ví dụ DB sang T-SQL / Microsoft SQL Server (03/11/2026) | **Bản thống nhất để nhóm bắt đầu ERD/UML** |
+| **1.2 (SQL Server)** | Đồng bộ COD với lịch sử phân công, OOP và T-SQL (03/11/2026) | Tài liệu nền trực tiếp |
+| **1.3 (SQL Server)** | Làm rõ dòng tiền và ngày COD, vòng đời assignment, báo cáo, transaction và kiểm thử; tránh thêm bảng/chức năng không cần thiết (08/11/2026) | **Bản rà soát để chốt ERD/UML và chuẩn bị lập trình** |
 
 ### 0.1. Những quyết định người dùng đã chốt
 
@@ -26,7 +27,7 @@
 - Giữ lịch sử phân công và tracking; COD **có thu, nộp và đối soát theo shipper/ngày**, không phải đối soát kế toán nhiều kỳ.
 - Về OOP: ưu tiên `Employee → Shipper`, `Vehicle → Motorbike/Van/Truck`, `BaseManagementPanel → các Panel CRUD`; `PaymentMethod`, Strategy, DAO, Factory; State là tùy chọn.
 
-### 0.2. Quy ước triển khai bổ sung trong bản 1.2 (đề xuất cụ thể để nhóm thông qua)
+### 0.2. Quy ước triển khai kế thừa và làm rõ ở bản 1.3
 
 1. **Tính phí:** Ba chiến lược có quy tắc khác biệt thực sự (Standard theo kg; Express có phụ phí sau ngưỡng; Same-day có phụ phí ưu tiên và giới hạn trọng lượng). Các **con số cấu hình** nằm trong `service_types`, không hard-code bảng giá ở Java.
 2. **Loại xe:** Giữ kế thừa `Vehicle`, xác định các quy tắc hỗ trợ vận đơn có ý nghĩa; không phát triển quản lý tuyến đường hay tính tải theo thể tích.
@@ -35,7 +36,16 @@
 5. **State Pattern** không bắt buộc trong MVP: mặc định dùng `enum ShipmentStatus` và **một nguồn kiểm tra chuyển trạng thái**; chỉ mở rộng nếu có nhu cầu.
 6. View/Stored Procedure/Trigger: chỉ thêm khi đề cương môn học yêu cầu hoặc có lý do rõ ràng, không để Java và Trigger cùng ghi `tracking_logs`.
 
-> **Cách sử dụng tài liệu:** Các mục 5–8 mô tả *baseline triển khai v1.2*. Nhóm có thể điều chỉnh con số mô phỏng ở bước chốt ERD/UML, nhưng mọi thay đổi tên cột, quy tắc thu/nộp COD hay chuyển trạng thái phải cập nhật đồng thời schema, Service, kiểm thử và tài liệu.
+### 0.3. Nguyên tắc đơn giản và hiệu quả của v1.3
+
+- **Không mở rộng phạm vi đã chốt:** giữ 9 phân hệ, 9 bảng và một loại người dùng Admin; không làm hệ thống ngân hàng, GPS, kế toán hay quản lý tuyến đường.
+- **Không phát sinh bảng/cột chỉ để làm đẹp kiến trúc:** trạng thái thu/nộp COD tính từ `payments`, số đơn đang nhận tính từ `assignments`; một lần nộp nhiều đơn vẫn ghi từng dòng `COD_REMITTED`, không cần bảng đợt đối soát.
+- **Ưu tiên kiểm tra nhất quán:** một nguồn cho chuyển trạng thái, một nguồn tính phí Java Strategy, và transaction cho thao tác liên bảng.
+- **Quy tắc mô phỏng rõ ràng:** giao lại dùng chính shipper/xe đang phụ trách; khu vực phụ trách chỉ để tham khảo; Same-day là loại dịch vụ có giá/giới hạn riêng, không cam kết kiểm tra hạn giao thực tế.
+- **Thanh toán thủ công:** ba phương thức tiền mặt/chuyển khoản/ví chỉ là thông tin Admin xác nhận. Với `COD_COLLECTED`, người nhận thanh toán **cho shipper**, không chuyển trực tiếp cho chi nhánh trong MVP.
+- **Không tự động thêm tính năng chỉnh sửa/hủy giao dịch tài chính đã xác nhận**; giao diện phải xác nhận rõ trước khi ghi.
+
+> **Cách sử dụng tài liệu:** Các mục 5–8 là *baseline triển khai v1.3*. Các con số mô phỏng vẫn có thể được nhóm duyệt/tinh chỉnh trước khi triển khai; thay đổi quy tắc phải được phản ánh đồng thời ở schema, Service, kiểm thử và tài liệu.
 
 ---
 
@@ -70,7 +80,7 @@ Nếu quản lý thủ công bằng sổ sách hoặc bảng tính rời rạc, 
 **Trong phạm vi:**
 
 - Một chi nhánh chuyển phát nhanh được mô phỏng.
-- **Một loại tài khoản Admin**; Admin thao tác thay cho khách hàng/shipper.
+- **Một vai trò đăng nhập Admin**; có thể tạo một tài khoản mẫu ban đầu để demo, không phát triển giao diện quản lý vai trò/tài khoản phức tạp. Admin thao tác thay cho khách hàng/shipper.
 - Chín phân hệ quản lý; một cửa sổ đăng nhập và một cửa sổ ứng dụng chính.
 - Các dịch vụ **Standard, Express, Same-day**.
 - Lưu lịch sử phân công và lịch sử trạng thái.
@@ -112,11 +122,11 @@ Admin được phép:
 - Mỗi hồ sơ và mỗi vận đơn có mã định danh duy nhất.
 - **Không xóa vật lý vận đơn** đã tạo; việc dừng xử lý dùng trạng thái `DA_HUY` nếu đủ điều kiện.
 - Khách hàng/shipper/phương tiện đã phát sinh lịch sử giao hàng không bị xóa tùy tiện; có thể chuyển sang ngừng hoạt động/sử dụng.
-- Thông tin người nhận và địa chỉ lấy/giao hàng được lưu theo **từng vận đơn**, để việc sửa hồ sơ khách hàng không làm thay đổi vận đơn cũ.
+- Thông tin người nhận và địa chỉ lấy/giao hàng được lưu theo **từng vận đơn**. Tên/SĐT người gửi trong MVP lấy từ hồ sơ `customers` hiện tại (không lưu snapshot tên/SĐT), trong khi địa chỉ lấy hàng của đơn cũ không tự thay đổi.
 - Các nghiệp vụ thay đổi nhiều bảng phải sử dụng **database transaction**: hoặc lưu thành công toàn bộ, hoặc hoàn tác toàn bộ.
 - Admin chỉ được chọn trạng thái tiếp theo **hợp lệ**, không được chuyển trạng thái tùy ý.
 - Các số liệu tổng hợp (số đơn đang nhận, COD phải nộp/đã nộp...) ưu tiên **tính từ dữ liệu gốc**, tránh lưu trùng gây sai lệch.
-- Đối soát theo **ngày shipper thu COD**; tiền đã nộp của các vận đơn đó được tính đến thời điểm xem báo cáo. Không đánh đồng ngày thu COD với ngày nộp COD.
+- Đối soát theo **ngày Admin ghi nhận shipper đã thu COD trên hệ thống** (`COD_COLLECTED.recorded_at`), không phải ngày shipper thực tế thu; tiền đã nộp của các đơn trong kỳ được tính đến thời điểm xem. Ngày nộp là `COD_REMITTED.recorded_at` và có thể khác ngày ghi nhận thu.
 
 ---
 
@@ -196,6 +206,8 @@ Connection conn = DriverManager.getConnection(url, dbUser, dbPassword);
 ```
 
 `dbUser` và `dbPassword` phải đọc từ cấu hình riêng, không commit vào Git; ví dụ trên giả định SQL Server Authentication. Nếu nhóm dùng Windows Authentication, cần cấu hình driver và xác thực tích hợp tương ứng, không sao chép máy móc ví dụ tài khoản/mật khẩu.
+
+**Thời gian trong MVP:** các cột giao dịch dùng `DATETIME2(0)`; thời điểm do SQL Server tự ghi bằng `SYSDATETIME()` tại lúc xác nhận, Admin không nhập ngày thu/nộp bằng tay. Các mốc `created_at`, `changed_at`, `assigned_at`, `ended_at`, `recorded_at` ưu tiên do SQL Server ghi, không nhận thời điểm tùy ý từ giao diện. Nhóm sử dụng SQL Server đặt theo giờ Việt Nam (UTC+7) khi demo; nếu chạy server ở múi giờ khác thì phải thống nhất cách quy đổi trước khi thống kê theo ngày.
 
 **Quy ước kiểu dữ liệu SQL Server cho ERD → DDL:**
 
@@ -300,7 +312,7 @@ flowchart TD
 | Làm mới | Chạy lại các truy vấn và cập nhật số liệu |
 | Mở đơn cần xử lý | Chọn dòng → mở chi tiết vận đơn |
 
-**Quy tắc:** Chỉ số nào theo ngày tạo, chỉ số nào theo ngày hoàn thành/thu tiền phải được ghi rõ. Không cộng COD vào doanh thu phí vận chuyển.
+**Quy tắc:** Đơn tạo hôm nay dùng `shipments.created_at`; đang giao dùng `shipments.status = DANG_GIAO`; giao thành công hôm nay dùng log `new_status = DA_GIAO` và `changed_at`; phí thu hôm nay dùng `SHIPPING_FEE.recorded_at`. Các bộ lọc ngày theo giờ Việt Nam trong MVP. **Không cộng COD vào doanh thu phí vận chuyển**.
 
 **Bảng liên quan:** `shipments`, `tracking_logs`, `payments`.
 
@@ -360,9 +372,11 @@ flowchart TD
 - Shipper ở trạng thái Tạm nghỉ không được nhận **phân công mới**.
 - Số đơn đang phụ trách được **tính**, không cho Admin sửa trực tiếp.
 - Không phân công quá `max_active_shipments`.
-- Trong v1.2, một shipper dùng tối đa một phương tiện hiện tại; một phương tiện không được đồng thời gán cho hai shipper.
+- Trong v1.3, một shipper dùng tối đa một phương tiện hiện tại; một phương tiện không được đồng thời gán cho hai shipper.
 - Không đổi xe/cho nghỉ nếu shipper đang có phân công chưa kết thúc; phải xử lý các đơn trước.
 - Không giảm số đơn tối đa xuống dưới số đơn đang phụ trách.
+- `service_area` là thông tin tham khảo để Admin điều phối, **không tự động chặn** phân công theo địa chỉ trong MVP.
+- Số đơn đang phụ trách = số assignment `ACTIVE`; trạng thái giao thất bại/chờ hoàn vẫn giữ assignment `ACTIVE` cho đến khi hoàn tất.
 
 **Bảng liên quan:** `shippers`, `vehicles`, `assignments`, `shipments`.
 
@@ -382,8 +396,8 @@ flowchart TD
 - Xe Bảo trì hoặc Ngừng sử dụng không được tham gia phân công mới.
 - Không đổi trạng thái xe thành Bảo trì/Ngừng sử dụng khi vẫn có phân công đang hiệu lực.
 - Không xóa xe đã có lịch sử giao hàng.
-- **Quy ước mô phỏng tải trọng:** Tổng trọng lượng các vận đơn **chưa kết thúc** đang gắn với xe không vượt quá `capacity_kg`. Quy tắc này không mô phỏng các chuyến xe/bốc dỡ thực tế.
-- **Quy tắc theo loại xe (baseline v1.2):** Xe máy nhận kiện **≤ 20 kg**; xe van nhận kiện tối đa bằng `capacity_kg`; xe tải nhận kiện tối đa bằng `capacity_kg` nhưng **không nhận dịch vụ Same-day** (chính sách mô phỏng để phân biệt luồng giao tiêu chuẩn/ưu tiên). Tất cả vẫn bị giới hạn bởi `capacity_kg` thực tế và số đơn đang gán. Đây **không** phải luật vận tải áp dụng ngoài đời.
+- **Quy ước mô phỏng tải trọng:** Tổng trọng lượng các vận đơn có assignment **`ACTIVE`** đang gắn với xe không vượt quá `capacity_kg`. Quy tắc này không mô phỏng các chuyến xe/bốc dỡ thực tế.
+- **Quy tắc theo loại xe (baseline v1.3):** Xe máy nhận kiện **≤ 20 kg**; xe van nhận kiện tối đa bằng `capacity_kg`; xe tải nhận kiện tối đa bằng `capacity_kg` nhưng **không nhận dịch vụ Same-day** (chính sách mô phỏng để phân biệt luồng giao tiêu chuẩn/ưu tiên). Tất cả vẫn bị giới hạn bởi `capacity_kg` thực tế và số đơn đang gán. Đây **không** phải luật vận tải áp dụng ngoài đời.
 - Các quy tắc này được thực thi thông qua `Vehicle.supportsShipment(Shipment)`; `Motorbike` và `Truck` ghi đè để kiểm tra điều kiện riêng, còn `Van` có thể kế thừa hành vi kiểm tra tải thông thường. Không tạo subclass chỉ để trả về một tên loại xe.
 - Chức năng **gán xe** thực hiện tại ShipperPanel; VehiclePanel chủ yếu quản lý hồ sơ và trạng thái, để tránh hai điểm cập nhật không nhất quán.
 
@@ -418,13 +432,13 @@ flowchart TD
 **Quy trình Tạo đơn:**
 
 1. Admin chọn người gửi, nhập thông tin người nhận và kiện hàng.
-2. Chọn loại dịch vụ; hệ thống tự tính phí khi trọng lượng/dịch vụ thay đổi.
+2. Chọn **dịch vụ đang hoạt động** (`service_types.is_active = 1`); hệ thống tự tính phí khi trọng lượng/dịch vụ thay đổi.
 3. Nhấn Lưu; Service kiểm tra các trường bắt buộc, số tiền không âm và trọng lượng dương.
 4. Service tính lại phí ở phía nghiệp vụ trước khi lưu, không chỉ tin vào giá trị trên UI.
-5. Tạo mã vận đơn duy nhất; lưu `shipments`, thêm lịch sử ban đầu trong `tracking_logs` **cùng một transaction**.
+5. Tạo mã vận đơn duy nhất (gợi ý: `VD` + mã số từ `shipment_id IDENTITY`, không dùng `COUNT(*) + 1`); lưu `shipments`, thêm lịch sử ban đầu `old_status = NULL`, `new_status = CHO_PHAN_CONG` trong `tracking_logs` **cùng một transaction**.
 6. Hiển thị đơn mới ở trạng thái `CHO_PHAN_CONG`.
 
-**Bảng giá mô phỏng v1.2 — minh họa Strategy có hành vi khác nhau, không phải giá thị trường:**
+**Bảng giá mô phỏng v1.3 — minh họa Strategy có hành vi khác nhau, không phải giá thị trường:**
 
 | Dịch vụ | `base_fee` (1 kg đầu) | `extra_kg_fee` (mỗi kg vượt 1, làm tròn lên) | Quy tắc riêng | Giới hạn cân nặng |
 |---|---:|---:|---|---:|
@@ -463,7 +477,9 @@ Same-day:
 
 Các phép tính tiền sử dụng `BigDecimal` ở Java; `DECIMAL` ở Microsoft SQL Server. Quy tắc làm tròn cân nặng áp dụng thống nhất ở Service, **không để Swing tự quyết định phí cuối cùng**.
 
-**Quan trọng:** Lưu **phí đã chốt** trong `shipments.shipping_fee`. Nếu cấu hình `service_types` thay đổi, phí của vận đơn cũ **không** được tính lại tự động. Khi sửa vận đơn chưa phân công và thay đổi cân nặng/dịch vụ, tính lại phí trước khi lưu.
+**Quan trọng:** Lưu **phí đã chốt** trong `shipments.shipping_fee`. Nếu cấu hình `service_types` thay đổi, phí của vận đơn cũ **không** được tính lại tự động. Khi sửa vận đơn chưa phân công và thay đổi cân nặng/dịch vụ, tính lại phí trước khi lưu. Trong MVP, mọi dịch vụ có thu phí phải có `base_fee > 0` và `shipping_fee > 0`; không triển khai trường hợp miễn phí vận chuyển.
+
+**Phạm vi dịch vụ:** tên Same-day biểu thị công thức phí và giới hạn 5 kg trong mô phỏng; hệ thống **không** tự kiểm tra giao đúng trong ngày.
 
 #### 5.6.3. Điều kiện sửa, hủy
 
@@ -477,7 +493,9 @@ Các phép tính tiền sử dụng `BigDecimal` ở Java; `DECIMAL` ở Microso
 | `CHO_HOAN_HANG` | Không | Không |
 | `DA_GIAO`, `DA_HOAN_HANG`, `DA_HUY` | Không | Không |
 
-Hủy đơn chỉ **đổi trạng thái**, ghi lịch sử; không DELETE bản ghi vận đơn.
+Chỉ cho sửa **người nhận, địa chỉ lấy/giao, mô tả hàng, cân nặng, dịch vụ, COD và ghi chú** khi đơn ở `CHO_PHAN_CONG` (hoặc đã bỏ phân công hợp lệ). Không cho sửa `shipment_id`, `tracking_code`, `created_at`. Người gửi đã chọn không được đổi sau khi tạo trong MVP để đơn giản hóa lịch sử.
+
+Hủy đơn chỉ **đổi trạng thái**, ghi lịch sử; không DELETE bản ghi vận đơn. Nếu đang `DA_PHAN_CONG`, thao tác hủy **đóng assignment với `CANCELED`** và ghi log trong cùng transaction, không yêu cầu Admin bỏ phân công trước.
 
 #### 5.6.4. Cửa sổ chi tiết vận đơn (`ShipmentDetailDialog`)
 
@@ -516,6 +534,7 @@ Cho phép mở tới màn hình Điều phối hoặc Theo dõi với mã đơn 
 6. Số đơn hiện tại **chưa đạt** giới hạn.
 7. Tổng trọng lượng các đơn chưa kết thúc sau khi nhận thêm **không vượt** tải trọng mô phỏng.
 8. Những dữ liệu này được **kiểm tra lại tại Service/Database khi lưu**, không chỉ dựa vào danh sách đã hiện trên UI.
+9. Trong **cùng transaction**, `DispatchService` khóa/đồng bộ phù hợp trên shipper, xe và vận đơn liên quan, rồi tính lại số đơn `ACTIVE` và tổng tải trước khi thêm assignment. Unique filtered index chặn hai assignment `ACTIVE` cho **cùng đơn** nhưng không tự chặn vượt giới hạn của **shipper/xe**.
 
 **Sau khi thành công:**
 
@@ -528,11 +547,11 @@ Cho phép mở tới màn hình Điều phối hoặc Theo dõi với mã đơn 
 
 Chỉ cho phép với đơn `DA_PHAN_CONG` chưa lấy hàng. Admin nhập lý do; hệ thống:
 
-- Đóng phân công đang hiệu lực (`ended_at`, `end_reason`, `status`).
+- Đóng phân công đang hiệu lực (`ended_at` được ghi, `end_reason = UNASSIGNED`, `status = CLOSED`); lý do Admin nhập lưu vào `tracking_logs.note`.
 - Đưa vận đơn về `CHO_PHAN_CONG`.
 - Ghi `tracking_logs` và cập nhật giao diện.
 
-**Lịch sử phân công được giữ lại**, cho phép một vận đơn có nhiều lần phân công theo thời gian nhưng **tối đa một lần đang hiệu lực**.
+**Lịch sử phân công được giữ lại**, cho phép một vận đơn có nhiều lần phân công theo thời gian nhưng **tối đa một lần đang hiệu lực**. Không đổi shipper/xe **sau khi đã lấy hàng** trong MVP; nếu giao thất bại và giao lại, tiếp tục dùng assignment `ACTIVE` cũ.
 
 **Bảng liên quan:** `shipments`, `shippers`, `vehicles`, `assignments`, `tracking_logs`.
 
@@ -583,7 +602,9 @@ Chỉ cho phép với đơn `DA_PHAN_CONG` chưa lấy hàng. Admin nhập lý d
 
 Lý do có thể gồm: không liên lạc được, người nhận vắng nhà, từ chối nhận, sai địa chỉ, lý do khác.
 
-**Quy tắc mô phỏng đề xuất v1.2:** Tối đa **3 lần ghi nhận giao thất bại** cho một vận đơn. Nếu đạt giới hạn, không cho chuyển lại Đang giao; chỉ cho xử lý hoàn hàng. Số lần thất bại được **tính từ nhật ký trạng thái**, tránh thêm bảng không cần thiết.
+**Quy tắc mô phỏng v1.3:** Tối đa **3 lần ghi nhận giao thất bại** cho một vận đơn. Nếu đạt giới hạn, không cho chuyển lại Đang giao; chỉ cho xử lý hoàn hàng. Số lần thất bại được **tính từ nhật ký trạng thái**, tránh thêm bảng không cần thiết.
+
+Khi giao lại, **chính shipper/xe đang được phân công** tiếp tục giao. Không tạo assignment mới cho một lần thử lại; một đơn chỉ đổi shipper trước khi lấy hàng. `TrackingPanel` không cung cấp nút hủy/bỏ phân công: hai thao tác đó thuộc `ShipmentPanel`/`DispatchPanel`, nhưng đều gọi chung quy tắc chuyển trạng thái.
 
 Khi chuyển trạng thái:
 
@@ -593,6 +614,17 @@ Khi chuyển trạng thái:
 4. Nếu kết thúc bằng Đã giao hoặc Đã hoàn hàng, đóng phân công đang hiệu lực.
 5. Làm mới Timeline và số đơn đang nhận của shipper.
 
+**Bất biến trạng thái Shipment – Assignment (phải kiểm tra khi cập nhật):**
+
+| Trạng thái vận đơn | Assignment tương ứng |
+|---|---|
+| `CHO_PHAN_CONG`, `DA_HUY` | Không có assignment `ACTIVE` |
+| `DA_PHAN_CONG`, `DA_LAY_HANG`, `DANG_GIAO`, `GIAO_THAT_BAI`, `CHO_HOAN_HANG` | Có đúng một assignment `ACTIVE` |
+| `DA_GIAO` | Không có `ACTIVE`; assignment hoàn tất là `COMPLETED / DELIVERED` |
+| `DA_HOAN_HANG` | Không có `ACTIVE`; assignment hoàn tất là `COMPLETED / RETURNED` |
+
+**Quy ước vòng đời `assignments`:** `ACTIVE` có `ended_at = NULL`, `end_reason = NULL`; `CLOSED` có `ended_at` và `end_reason` là `UNASSIGNED` hoặc `CANCELED`; `COMPLETED` có `ended_at` và `end_reason` là `DELIVERED` hoặc `RETURNED`. Khi ghi `DA_GIAO`, phải hoàn tất assignment **trong cùng transaction** trước khi cho phép xác nhận thu COD. Khi đang `GIAO_THAT_BAI` hoặc `CHO_HOAN_HANG`, assignment vẫn `ACTIVE` và tiếp tục chiếm suất/tải mô phỏng.
+
 **Không có GPS:** Tracking chỉ là lịch sử nghiệp vụ do Admin cập nhật.
 
 **Bảng liên quan:** `shipments`, `tracking_logs`, `assignments`, `shippers`.
@@ -601,7 +633,7 @@ Khi chuyển trạng thái:
 
 ### 5.9. Module 8 — Thanh toán, COD và đối soát (`PaymentPanel`) — **theo định hướng Claude**
 
-**Mục đích:** Ghi nhận thanh toán phí vận chuyển, tiền COD shipper đã thu từ người nhận và **khoản COD shipper đã nộp về chi nhánh**. Hệ thống tổng hợp đối soát theo **shipper và ngày thu COD**, không cần tích hợp cổng thanh toán thực hoặc hệ thống kế toán.
+**Mục đích:** Ghi nhận thanh toán phí vận chuyển, tiền COD shipper đã thu từ người nhận và **khoản COD shipper đã nộp về chi nhánh**. Hệ thống tổng hợp đối soát theo **shipper và ngày Admin ghi nhận thu COD** (`COD_COLLECTED.recorded_at`), không cần cổng thanh toán thực hoặc hệ thống kế toán.
 
 #### Phân biệt đúng các khoản tiền
 
@@ -623,18 +655,28 @@ Ba phương thức được Admin **ghi nhận thủ công**:
 
 **Không** kết nối ngân hàng, ví điện tử, webhook hoặc API thanh toán thật. Lựa chọn phương thức chỉ phản ánh thông tin Admin ghi nhận; ứng dụng không xác minh việc chuyển tiền qua hệ thống ngoài.
 
+**Quy ước người nhận tiền để không sai công nợ:**
+
+| Giao dịch | Bên thanh toán | Bên nhận tiền trong mô phỏng |
+|---|---|---|
+| `SHIPPING_FEE` | Khách hàng gửi | Chi nhánh (Admin ghi nhận) |
+| `COD_COLLECTED` | Người nhận hàng | **Shipper** (tiền mặt hoặc chuyển vào tài khoản/ví của shipper) |
+| `COD_REMITTED` | Shipper | Chi nhánh |
+
+Vì vậy, cả ba phương thức đều chỉ là **cách chuyển tiền**, không thay đổi quy tắc COD shipper phải nộp. **Không hỗ trợ tình huống người nhận chuyển COD trực tiếp vào tài khoản chi nhánh** ở MVP; tránh phát sinh quy trình đối soát thứ hai. Với chuyển khoản/ví, Admin nhập mã tham chiếu không rỗng; tiền mặt không bắt buộc mã. Khi nộp nhiều đơn bằng một lần chuyển khoản, các bản ghi `COD_REMITTED` có thể dùng **cùng mã tham chiếu**: không đặt UNIQUE cho `reference_code`.
+
 `PaymentMethod` có thể là interface với các lớp `CashPayment`, `BankTransferPayment`, `EWalletPayment` để kiểm tra trường thông tin phù hợp; xem Mục 7.
 
-#### Quy ước nghiệp vụ baseline v1.2
+#### Quy ước nghiệp vụ baseline v1.3
 
-1. Người gửi chịu phí vận chuyển; Admin ghi nhận **thu phí** từ khi vận đơn đã lấy hàng, nếu chưa thu.
+1. Người gửi chịu phí vận chuyển; Admin ghi nhận **thu phí** cho vận đơn có trạng thái hiện tại `DA_LAY_HANG`, `DANG_GIAO`, `GIAO_THAT_BAI`, `CHO_HOAN_HANG`, `DA_GIAO` hoặc `DA_HOAN_HANG`, nếu chưa thu. Không có hủy sau khi lấy hàng, và **không hoàn phí trong MVP**.
 2. COD chỉ được ghi nhận **sau khi vận đơn `DA_GIAO`**, `cod_amount > 0`, và chưa có giao dịch thu COD.
 3. Khi thu COD, phần mềm xác định **assignment đã giao thành công** (`assignments.end_reason = DELIVERED`) của vận đơn, ghi `payments.assignment_id` tham chiếu assignment này. Khi đối soát, shipper được suy ra bằng `assignments.shipper_id`, không dùng `shippers.vehicle_id` hiện tại hay lấy shipper qua một bản phân công cũ bất kỳ.
 4. Admin chỉ được ghi nhận **nộp COD** cho một vận đơn đã có `COD_COLLECTED` nhưng chưa có `COD_REMITTED`.
-5. **Mỗi vận đơn chỉ có một giao dịch toàn phần mỗi loại**: `SHIPPING_FEE`, `COD_COLLECTED`, `COD_REMITTED`. Không nộp COD từng phần trên cùng một đơn ở v1.2.
-6. Khi xác nhận nộp nhiều vận đơn cùng lúc, hệ thống lưu **một giao dịch `COD_REMITTED` cho từng vận đơn được chọn** trong một transaction; tổng nộp là tổng COD của các vận đơn đó.
-7. Những giao dịch đã được xác nhận **không sửa/xóa tùy ý**. Chỉnh sai chứng từ là quy trình ngoài phạm vi bản MVP.
-8. Các giá trị tiền lưu kiểu **DECIMAL**; điều kiện hợp lệ, chống ghi trùng được kiểm tra lại ở Service/Database, không chỉ vô hiệu hóa nút ở UI.
+5. **Mỗi vận đơn chỉ có một giao dịch toàn phần mỗi loại**: `SHIPPING_FEE`, `COD_COLLECTED`, `COD_REMITTED`. Không nộp COD từng phần trên cùng một đơn ở v1.3.
+6. Khi xác nhận nộp nhiều vận đơn cùng lúc, hệ thống lưu **một giao dịch `COD_REMITTED` cho từng vận đơn được chọn** trong một transaction; tổng nộp là tổng COD của các vận đơn đó. Không cần mã lô/bảng lô đối soát; có thể dùng cùng `reference_code` cho các dòng thuộc một lần nộp.
+7. Trước khi lưu, hiển thị hộp thoại xác nhận **đơn, shipper (nếu COD), loại tiền, số tiền, phương thức**. Giao dịch đã xác nhận **không sửa/xóa** trong MVP; nếu nhập sai phải xử lý ngoài hệ thống demo.
+8. Các giá trị tiền lưu kiểu **DECIMAL**; điều kiện hợp lệ, chống ghi trùng được kiểm tra lại ở Service/Database, không chỉ vô hiệu hóa nút ở UI. `recorded_at` do SQL Server tạo khi xác nhận, **không nhập tay**; quy ước giờ Việt Nam như Mục 3.3.
 
 #### Giao diện đề xuất: ba tab `JTabbedPane`
 
@@ -650,19 +692,19 @@ Ba phương thức được Admin **ghi nhận thủ công**:
 
 - `JTable`: Mã đơn, shipper hoàn tất giao, COD phải thu, trạng thái vận đơn, COD Chưa ghi nhận/Đã thu, ngày ghi nhận.
 - Chỉ cho thu COD với đơn `DA_GIAO` có COD > 0.
-- Admin chọn phương thức nhận tiền, nhập mã tham chiếu (nếu có) rồi nhấn **Xác nhận shipper đã thu COD**.
+- Admin chọn phương thức **người nhận đã trả cho shipper**, nhập mã tham chiếu (bắt buộc với chuyển khoản/ví), rồi nhấn **Xác nhận shipper đã thu COD**.
 - Service lưu `COD_COLLECTED` cùng `shipment_id`, **`assignment_id` của lần giao thành công**, tiền COD, phương thức và thời điểm; từ assignment đó JOIN ra shipper để đối soát.
 
 **Tab 3 — Đối soát COD**
 
-- Bộ lọc: **shipper**, **từ ngày–đến ngày thu COD**; nút **Xem đối soát**.
+- Bộ lọc: **shipper**, **từ ngày–đến ngày Admin ghi nhận thu COD**; nút **Xem đối soát**.
 - Bảng vận đơn COD đã thu: Mã đơn, ngày COD được ghi nhận, shipper, COD đã thu, COD đã nộp, còn phải nộp, ngày nộp (nếu có).
-- Các ô tổng: **COD đã thu**, **COD đã nộp**, **COD còn phải nộp**.
+- Các ô tổng: **COD đã xác nhận thu**, **COD đã nộp**, **COD còn phải nộp**. Các đơn `DA_GIAO` có COD > 0 nhưng **chưa có `COD_COLLECTED`** phải nằm trong danh sách "Chưa xác nhận thu COD" riêng; không coi số dư 0 là đã hoàn tất đối soát.
 - Admin đánh dấu 1 hoặc nhiều vận đơn đã thu COD nhưng chưa nộp, chọn phương thức bàn giao (tiền mặt/chuyển khoản/ví điện tử), và nhấn **Xác nhận COD đã nộp**.
 - Hệ thống chỉ chấp nhận vận đơn có `COD_COLLECTED`; `COD_REMITTED` lưu **cùng `assignment_id`** và số tiền với bản ghi thu COD tương ứng. Mỗi vận đơn tạo **một** bản ghi `COD_REMITTED`, không tạo thêm bảng `cod_reconciliations`.
 - Để báo cáo không lệch khi có phân công lại trước khi lấy hàng, **mọi bản ghi COD phải gắn với lần phân công đã hoàn tất giao thành công**, không lấy shipper đang dùng xe ở thời điểm xem báo cáo.
 
-**Quy tắc chọn khoảng ngày:** Ngày lọc trong tab này là **ngày ghi nhận shipper thu COD** (`COD_COLLECTED.recorded_at`), không phải ngày thực tế nộp tiền. Tổng đã nộp phản ánh khoản nộp **tính đến thời điểm xem báo cáo** cho những vận đơn thuộc kỳ thu đó. Giao diện cần hiển thị rõ quy ước này.
+**Quy tắc chọn khoảng ngày:** Ngày lọc trong tab này là **ngày Admin ghi nhận shipper đã thu COD** (`COD_COLLECTED.recorded_at`), không phải ngày shipper thực tế thu tiền. Tổng đã nộp phản ánh khoản nộp **tính đến thời điểm xem báo cáo** cho những vận đơn thuộc kỳ thu đó, dù ngày nộp khác ngày ghi nhận thu. Giao diện cần hiển thị rõ quy ước này.
 
 #### Ví dụ đối soát theo shipper/ngày
 
@@ -675,7 +717,7 @@ Giả sử ngày 28/10, shipper A có ba vận đơn COD đã thu:
 | VD103 | 200.000 VNĐ | 0 | 200.000 VNĐ |
 | **Tổng** | **800.000 VNĐ** | **600.000 VNĐ** | **200.000 VNĐ** |
 
-Mỗi khoản nộp được xác nhận theo **toàn bộ COD của một vận đơn**. Báo cáo nhóm theo shipper và ngày thu COD tạo ra số phải nộp/đã nộp/còn phải nộp, không cần sổ nợ phức tạp.
+Mỗi khoản nộp được xác nhận theo **toàn bộ COD của một vận đơn**. Báo cáo nhóm theo shipper và ngày Admin ghi nhận thu COD tạo ra số phải nộp/đã nộp/còn phải nộp, không cần sổ nợ phức tạp.
 
 Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.000 VNĐ** thì **doanh thu phí đã thu chỉ là 45.000 VNĐ**; COD không được cộng vào doanh thu.
 
@@ -683,7 +725,7 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 
 | Nút | Điều kiện | Kết quả Database |
 |---|---|---|
-| Xác nhận thu phí | Đơn đã lấy hàng, chưa ghi nhận phí | Thêm `SHIPPING_FEE` |
+| Xác nhận thu phí | Đơn có một trong các trạng thái cho phép ở quy tắc 1, chưa thu phí | Thêm `SHIPPING_FEE` |
 | Xác nhận COD đã thu | Đơn `DA_GIAO`, COD > 0, chưa thu COD | Thêm `COD_COLLECTED` với `assignment_id` của lần giao thành công |
 | Xác nhận COD đã nộp | COD đã thu, chưa nộp, cùng assignment đã giao thành công | Thêm `COD_REMITTED` cho từng vận đơn đã chọn |
 | Xem đối soát | Shipper và khoảng ngày hợp lệ | Truy vấn tổng hợp không sửa dữ liệu |
@@ -703,7 +745,7 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 
 **Mục đích:** Tổng hợp hoạt động từ CSDL để Admin đánh giá kết quả.
 
-**Bộ lọc:** Từ ngày, đến ngày; có kiểm tra `từ ngày ≤ đến ngày`. Hiển thị các tab bằng `JTabbedPane`.
+**Bộ lọc:** Từ ngày, đến ngày; có kiểm tra `từ ngày ≤ đến ngày`. Hiển thị các tab bằng `JTabbedPane`. Quy ước dùng **ngày theo giờ Việt Nam** và khoảng `[từ ngày 00:00, ngày sau đến ngày 00:00)` để bao gồm toàn bộ ngày kết thúc.
 
 **Báo cáo chính:**
 
@@ -712,7 +754,7 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 | Vận đơn | Số đơn tạo mới, đơn đã giao, đang xử lý, đã hủy, đã hoàn hàng |
 | Hiệu suất shipper | Số vận đơn giao thành công, số vận đơn hoàn hàng, tỷ lệ thành công |
 | Phí vận chuyển | Tổng **phí đã thu** theo ngày/tháng/dịch vụ |
-| COD và đối soát | COD đã ghi nhận thu, đã nộp, còn phải nộp theo shipper/ngày thu COD; thêm các đơn đã giao nhưng chưa ghi nhận thu |
+| COD và đối soát | COD đã ghi nhận thu, đã nộp, còn phải nộp theo shipper/ngày Admin ghi nhận thu COD; thêm các đơn đã giao nhưng chưa ghi nhận thu |
 
 **Cách hoạt động:**
 
@@ -725,9 +767,10 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 
 - Đơn giao lại nhiều lần vẫn chỉ được đếm là **một vận đơn** khi báo cáo số đơn.
 - Xác định rõ mốc ngày của từng chỉ số: **ngày tạo**, **ngày hoàn tất**, hoặc **ngày thu tiền**.
-- Tỷ lệ giao thành công = số đơn đã giao / (số đơn đã giao + số đơn hoàn hàng) × 100%; mẫu số bằng 0 thì hiển thị "Chưa có dữ liệu".
+- Tỷ lệ giao thành công = số đơn đã giao / (số đơn đã giao + số đơn hoàn hàng) × 100%; mẫu số bằng 0 thì hiển thị "Chưa có dữ liệu". Với báo cáo **theo shipper**, đếm theo assignment `COMPLETED / DELIVERED` hoặc `COMPLETED / RETURNED`, không đếm shipper từng được phân công nhưng đã bỏ gán.
 - Doanh thu phí vận chuyển chỉ tính các khoản `SHIPPING_FEE` đã ghi nhận thu, **không cộng COD**.
-- Báo cáo COD **có** khoản shipper đã nộp và còn phải nộp; **không** bao gồm việc công ty chuyển trả cho người gửi. Lọc theo ngày thu COD; số đã nộp tính đến thời điểm xem.
+- Báo cáo COD **có** khoản shipper đã nộp và còn phải nộp; **không** bao gồm việc công ty chuyển trả cho người gửi. Lọc theo ngày **Admin ghi nhận thu COD**; số đã nộp tính đến thời điểm xem. Đơn đã giao có COD > 0 nhưng chưa xác nhận thu được liệt kê **riêng**, không cộng vào số đã thu hoặc coi là đã đối soát.
+- Ngày giao thành công/hoàn hàng lấy từ `tracking_logs.changed_at` tại sự kiện `new_status = DA_GIAO` / `DA_HOAN_HANG` (không thêm cột thời điểm hoàn thành vào `shipments` trong MVP).
 
 **Bảng liên quan:** `shipments`, `shippers`, `assignments`, `tracking_logs`, `service_types`, `payments`.
 
@@ -747,7 +790,7 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 | `shipments` | `shipment_id` (PK), `tracking_code` (unique), `sender_customer_id` (FK), `recipient_name`, `recipient_phone`, `pickup_address`, `delivery_address`, `goods_description`, `weight_kg`, `service_type_id` (FK), `shipping_fee`, `cod_amount`, `status`, `notes`, `created_at` | Vận đơn |
 | `assignments` | `assignment_id` (PK), `shipment_id` (FK), `shipper_id` (FK), `vehicle_id` (FK), `assigned_at`, `ended_at`, `status`, `end_reason` | Lịch sử phân công |
 | `tracking_logs` | `tracking_id` (PK), `shipment_id` (FK), `old_status`, `new_status`, `note`, `changed_at`, `admin_id` (FK) | Nhật ký trạng thái |
-| `payments` | `payment_id` (PK), `shipment_id` (FK), `assignment_id` (FK, **NULL nếu SHIPPING_FEE**), `transaction_type`, `amount`, `payment_method`, `reference_code` (nullable cho tiền mặt), `recorded_at`, `admin_id` (FK) | Thu phí, COD đã thu, COD shipper đã nộp (theo từng đơn) |
+| `payments` | `payment_id` (PK), `shipment_id` (FK), `assignment_id` (FK, **NULL nếu SHIPPING_FEE**), `transaction_type`, `amount`, `payment_method`, `reference_code` (nullable cho tiền mặt), `recorded_at`, `admin_id` (FK) | Thu phí, COD đã thu, COD shipper đã nộp (theo từng đơn); `recorded_at` do DB sinh, `reference_code` có thể lặp khi nộp nhiều đơn |
 
 ### 6.1. Các quan hệ quan trọng
 
@@ -758,7 +801,7 @@ Vận đơn VD101 nếu có **phí vận chuyển 45.000 VNĐ** và **COD 350.00
 - **VEHICLE (1) — (N) ASSIGNMENT:** Một phương tiện có thể được dùng trong nhiều lần phân công theo thời gian.
 - **SHIPMENT (1) — (N) TRACKING_LOG:** Một đơn có nhiều sự kiện trạng thái.
 - **SHIPMENT (1) — (N) PAYMENT:** Mỗi đơn có tối đa ba loại giao dịch toàn phần `SHIPPING_FEE`, `COD_COLLECTED`, `COD_REMITTED` (nếu phát sinh).
-- **ASSIGNMENT (1) — (0..N) PAYMENT:** Hai giao dịch COD (`COD_COLLECTED`, `COD_REMITTED`) tham chiếu **đúng assignment giao thành công**; `SHIPPING_FEE` không cần assignment. Shipper xác định thông qua `assignments.shipper_id`, không lưu lặp trong `payments`.
+- **ASSIGNMENT (1) — (0..2) PAYMENT COD:** Một assignment giao thành công có tối đa hai dòng COD (thu và nộp); `SHIPPING_FEE` không tham chiếu assignment. Mỗi payment COD phải thuộc đúng một assignment `DELIVERED`; shipper xác định qua `assignments.shipper_id`.
 - **SHIPPER (0..1) — (0..1) VEHICLE** ở **liên kết sử dụng hiện tại**: shipper có thể chưa có xe; mỗi xe tối đa một shipper hiện tại.
 
 ```mermaid
@@ -768,30 +811,34 @@ erDiagram
     SHIPMENTS ||--o{ ASSIGNMENTS : has
     SHIPPERS ||--o{ ASSIGNMENTS : receives
     VEHICLES ||--o{ ASSIGNMENTS : used_in
-    SHIPMENTS ||--o{ TRACKING_LOGS : records
+    SHIPMENTS ||--|{ TRACKING_LOGS : records
     SHIPMENTS ||--o{ PAYMENTS : has
     ASSIGNMENTS |o--o{ PAYMENTS : delivery_cod_reference
+    SHIPPERS o|--o| VEHICLES : currently_uses
     ADMINS ||--o{ TRACKING_LOGS : updates
     ADMINS ||--o{ PAYMENTS : records
 ```
+
+**Ghi chú sơ đồ:** Mermaid chỉ thể hiện bản số tổng quát cho `ASSIGNMENTS — PAYMENTS`; ràng buộc cụ thể **tối đa hai payment COD trên mỗi assignment giao thành công** được thể hiện ở Mục 6.1/6.3 và UNIQUE của `payments`. ERD Peter Chen cuối cùng phải thể hiện min–max chính xác.
 
 ### 6.2. Các ràng buộc dữ liệu cần chú ý
 
 - Khóa chính và khóa ngoại đúng quan hệ, không để xuất hiện bản ghi mồ côi.
 - `tracking_code`, `username`, `plate_number` là duy nhất.
-- `weight_kg > 0`, `capacity_kg > 0`, `shipping_fee >= 0`, `cod_amount >= 0`.
+- `weight_kg > 0`, `capacity_kg > 0`, `base_fee > 0`, `shipping_fee > 0`, `cod_amount >= 0`; `max_active_shipments >= 1`.
 - Tiền sử dụng kiểu **DECIMAL**, không dùng `float/double` để lưu khoản thu.
 - `service_type_id` của đơn phải trỏ tới loại dịch vụ tồn tại; ngừng dịch vụ không xóa lịch sử đơn cũ.
 - Chỉ **một phân công đang hiệu lực cho mỗi đơn**; kiểm tra bằng nghiệp vụ và transaction/thiết kế DB phù hợp.
 - `shippers.vehicle_id` nếu có thì phải duy nhất cho các gán xe hiện tại.
 - Chỉ cho ghi nhận **một giao dịch toàn phần trên mỗi vận đơn cho từng loại** `SHIPPING_FEE`, `COD_COLLECTED`, `COD_REMITTED`; nộp COD chỉ sau khi đã có thu COD và cùng `assignment_id`, số tiền.
-- `payments.assignment_id` là **NULL** cho phí vận chuyển và **NOT NULL** cho hai loại COD. Assignment tham chiếu phải thuộc chính `payments.shipment_id`, trạng thái đã kết thúc thành công (`end_reason = DELIVERED`). Khi đã có COD, không sửa `shipper_id` của assignment lịch sử.
-- Trong mọi giao dịch, `amount > 0`. Với phí, `amount = shipments.shipping_fee`; với hai loại COD, `amount = shipments.cod_amount`. Ràng buộc đối chiếu nhiều bảng được Service kiểm tra trong transaction; `CHECK` đơn thuần không tham chiếu bảng khác.
+- `payments.assignment_id` là **NULL** cho phí vận chuyển và **NOT NULL** cho hai loại COD. Assignment tham chiếu phải thuộc chính `payments.shipment_id`, trạng thái đã kết thúc thành công (`end_reason = DELIVERED`). Khi đã có COD, không sửa `shipper_id` của assignment lịch sử. `recorded_at` do SQL Server tự ghi.
+- Trong mọi giao dịch, `amount > 0`. Với phí, `amount = shipments.shipping_fee`; với hai loại COD, `amount = shipments.cod_amount`. Mã phương thức thuộc `CASH / BANK_TRANSFER / E_WALLET`; mã tham chiếu bắt buộc với chuyển khoản/ví nhưng **có thể trùng** giữa các dòng nộp COD cùng lần. Ràng buộc đối chiếu nhiều bảng được Service kiểm tra trong transaction; `CHECK` đơn thuần không tham chiếu bảng khác.
+- Miền giá trị trạng thái và loại giao dịch phải được kiểm soát thống nhất bằng Java enum và `CHECK` tại SQL Server (tối thiểu với `shipments.status`, `assignments.status`, `assignments.end_reason`, `payments.transaction_type`, `payments.payment_method`).
 - Khi đổi trạng thái đơn hoặc phân công, cập nhật `shipments`, `assignments`, `tracking_logs` phải nhất quán.
 
-**Chưa chốt ở bước này:** Kiểu dữ liệu SQL chính xác, tên constraint, chi tiết index, cơ chế đánh số mã và các quy tắc chuẩn hóa cuối cùng. Những nội dung này sẽ được xác định ở bước ERD → mô hình quan hệ → DDL Microsoft SQL Server.
+**Chưa chốt ở bước này:** Kiểu dữ liệu SQL chính xác, tên constraint, chi tiết index và các quy tắc chuẩn hóa cuối cùng. Những nội dung này sẽ được xác định ở bước ERD → mô hình quan hệ → DDL Microsoft SQL Server. Quy tắc sinh mã đơn dùng `IDENTITY` làm số gốc; không thêm bảng cấp mã riêng.
 
-### 6.3. Thiết kế giao dịch COD liên kết với lịch sử phân công (quy ước v1.2)
+### 6.3. Thiết kế giao dịch COD liên kết với lịch sử phân công (quy ước v1.3)
 
 **Vấn đề cần giải:** Vận đơn VD001 có thể từng gán cho SP001, sau đó bỏ gán rồi phân công lại SP002. Khi SP002 giao thành công, khoản COD phải quy về **SP002**, dù sau này shipper đổi xe hoặc có nhiều assignment lịch sử.
 
@@ -819,7 +866,7 @@ flowchart LR
 1. Khóa `UNIQUE (shipment_id, transaction_type)` ngăn hai khoản cùng loại trên một vận đơn trong mô hình **mỗi loại chỉ ghi nhận một lần toàn phần**.
 2. `assignments` có thêm `UNIQUE (assignment_id, shipment_id)` và `payments` có **composite FK** `(assignment_id, shipment_id) → assignments(assignment_id, shipment_id)` để bảo đảm assignment thuộc đúng đơn. Khi `assignment_id IS NULL`, FK ghép không áp dụng, phù hợp giao dịch thu phí.
 3. **CHECK** trên SQL Server có thể yêu cầu giao dịch phí có `assignment_id IS NULL`, hai loại COD có `assignment_id IS NOT NULL`, `amount > 0`. Khi `WITH CHECK`, SQL Server kiểm tra dữ liệu hiện có trước khi tin cậy ràng buộc. Ràng buộc `CHECK` không thay thế kiểm tra giữa nhiều bảng ở Service.
-4. Kiểm tra `end_reason = DELIVERED`, có giao dịch thu COD trước khi nộp, và so khớp số tiền với đơn **phải làm trong `PaymentService` với transaction và khóa dữ liệu cần thiết**; FK/CHECK không tự làm được điều này.
+4. Kiểm tra `end_reason = DELIVERED`, có giao dịch thu COD trước khi nộp, và so khớp số tiền với đơn **phải làm trong `PaymentService` với transaction và khóa dữ liệu cần thiết**; FK/CHECK không tự làm được điều này. Chặn bấm xác nhận hai lần bằng `UNIQUE (shipment_id, transaction_type)` và xử lý lỗi insert trùng.
 5. Bản ghi `payments` và `assignments` là lịch sử, không xóa/sửa tùy tiện sau khi đã có giao dịch.
 
 **SQL minh họa quy tắc duy nhất (chưa phải toàn bộ `01_schema.sql`):**
@@ -849,7 +896,7 @@ ALTER TABLE dbo.payments
 - Một vận đơn có thể có nhiều assignment lịch sử nhưng **tối đa một assignment `ACTIVE`**. SQL Server hỗ trợ **unique filtered index (chỉ mục duy nhất có điều kiện)** trực tiếp trên `shipment_id` với điều kiện `status = 'ACTIVE'`; các assignment đã đóng không bị ràng buộc này giới hạn.
 - `shippers.vehicle_id` có thể `NULL`. Để cho phép **nhiều shipper chưa được gán xe** nhưng mỗi xe chỉ được gán cho tối đa một shipper, dùng **unique filtered index** `WHERE vehicle_id IS NOT NULL` (không dùng `UNIQUE(vehicle_id)` thông thường vì SQL Server xử lý `NULL` khác cơ chế cho phép nhiều `NULL` của MySQL: một unique index thông thường trên một cột nullable không thay thế được filtered index).
 - Thao tác gán/bỏ gán cần cùng transaction: đọc, kiểm tra xe/shipper/số đơn/trọng lượng, khóa những dòng liên quan nếu cần, thêm hoặc đóng assignment, đổi trạng thái đơn và tạo tracking.
-- Khi `DA_GIAO`, assignment giao hàng chuyển sang `COMPLETED`, `end_reason='DELIVERED'`; khi bỏ gán trước lấy hàng chuyển sang `CLOSED`, `end_reason='UNASSIGNED'`; khi hủy, hoàn hàng có mã lý do kết thúc tương ứng. **Không** coi assignment `COMPLETED` là còn hiệu lực.
+- Khi `DA_GIAO`, assignment giao hàng chuyển sang `COMPLETED`, `end_reason='DELIVERED'`; khi `DA_HOAN_HANG` là `COMPLETED / RETURNED`; khi bỏ gán là `CLOSED / UNASSIGNED`; khi hủy sau phân công là `CLOSED / CANCELED`. Trạng thái `GIAO_THAT_BAI` và `CHO_HOAN_HANG` vẫn giữ assignment `ACTIVE`. **Không** coi assignment `COMPLETED` là còn hiệu lực.
 
 **SQL minh họa (T-SQL / SQL Server; không cần cột sinh tự động):**
 
@@ -891,7 +938,7 @@ CREATE UNIQUE INDEX UX_shippers_one_current_vehicle
 | `Payment` | Một giao dịch thu phí, thu COD hoặc nộp COD |
 | `TrackingLog` | Một lần chuyển trạng thái được ghi lại |
 
-Bản v1.2 **định nghĩa hành vi khác nhau** cho `Motorbike` và `Truck`, còn `Van` có thể dùng `supportsShipment(...)` từ `Vehicle`. Các ngưỡng là **quy ước mô phỏng**, được kiểm tra trong `DispatchService` và class phương tiện; không tạo lớp con rỗng chỉ để chấm điểm kế thừa.
+Bản v1.3 **định nghĩa hành vi khác nhau** cho `Motorbike` và `Truck`, còn `Van` có thể dùng `supportsShipment(...)` từ `Vehicle`. Các ngưỡng là **quy ước mô phỏng**, được kiểm tra trong `DispatchService` và class phương tiện; không tạo lớp con rỗng chỉ để chấm điểm kế thừa.
 
 ### 7.2. Kế thừa (Inheritance) — Ba nhóm đã chọn
 
@@ -983,7 +1030,7 @@ classDiagram
 
 ### 7.4. Strategy Pattern — Chiến lược tính phí (chốt làm trong MVP)
 
-**Vấn đề tránh được:** Nếu Standard, Express, Same-day đều dùng một công thức duy nhất và chỉ thay con số, việc tạo ba class `calculateFee()` chỉ để minh chứng đa hình là **hình thức**. V1.2 khắc phục bằng **ba quy tắc khác nhau thật sự** ở Mục 5.6.2.
+**Vấn đề tránh được:** Nếu Standard, Express, Same-day đều dùng một công thức duy nhất và chỉ thay con số, việc tạo ba class `calculateFee()` chỉ để minh chứng đa hình là **hình thức**. V1.3 khắc phục bằng **ba quy tắc khác nhau thật sự** ở Mục 5.6.2.
 
 ```mermaid
 classDiagram
@@ -1027,7 +1074,7 @@ Nhóm có thể triển khai interface DAO cho những module trọng tâm trư�
 
 ### 7.7. State Pattern — Mẫu trạng thái (tùy chọn nâng cao)
 
-Claude gợi ý State Pattern để điều khiển vòng đời vận đơn. Đồ án v1.2 có `tracking_logs` và bộ quy tắc chuyển trạng thái ở Mục 5.8.
+Claude gợi ý State Pattern để điều khiển vòng đời vận đơn. Đồ án v1.3 có `tracking_logs` và bộ quy tắc chuyển trạng thái ở Mục 5.8.
 
 - **Cách khởi đầu:** `enum ShipmentStatus` và `TrackingService.canTransition(old, new)`.
 - **Nếu còn thời gian:** Chuyển sang State Pattern với từng lớp trạng thái để thể hiện hành vi phức tạp hơn.
@@ -1117,7 +1164,7 @@ Không bắt buộc thêm thư mục `strategy/`, `factory/` nếu số lớp í
 | `tracking_logs` | Trạng thái cũ/mới, thời điểm, ghi chú, Admin thao tác | Theo dõi hành trình |
 | `payments` | Đơn, assignment giao thành công (với COD), loại khoản thu/nộp, số tiền, phương thức, thời điểm, mã tham chiếu | Thu phí, thu COD, nộp COD và đối soát |
 
-**Ví dụ:** Thông tin của một *khách hàng gửi* được lưu ở `customers`, nhưng **tên/số điện thoại người nhận và địa chỉ giao cụ thể** cần lưu trong `shipments` vì mỗi lần gửi có thể đến một người nhận hoặc địa chỉ khác nhau.
+**Ví dụ:** Thông tin của một *khách hàng gửi* được lưu ở `customers`, nhưng **tên/số điện thoại người nhận và địa chỉ giao cụ thể** cần lưu trong `shipments` vì mỗi lần gửi có thể đến một người nhận hoặc địa chỉ khác nhau. Trong bản MVP, tên/SĐT người gửi được JOIN từ hồ sơ khách hàng hiện tại; riêng địa chỉ lấy hàng đã được lưu tại vận đơn để giữ lịch sử.
 
 ### 8.2. ERD — Sơ đồ thực thể–liên kết (Entity–Relationship Diagram)
 
@@ -1134,9 +1181,10 @@ erDiagram
     SHIPMENTS ||--o{ ASSIGNMENTS : has
     SHIPPERS ||--o{ ASSIGNMENTS : receives
     VEHICLES ||--o{ ASSIGNMENTS : used_for
-    SHIPMENTS ||--o{ TRACKING_LOGS : records
+    SHIPMENTS ||--|{ TRACKING_LOGS : records
     SHIPMENTS ||--o{ PAYMENTS : has
     ASSIGNMENTS |o--o{ PAYMENTS : delivery_cod_reference
+    SHIPPERS o|--o| VEHICLES : currently_uses
     ADMINS ||--o{ TRACKING_LOGS : updates
     ADMINS ||--o{ PAYMENTS : confirms
 ```
@@ -1155,7 +1203,11 @@ Khi vẽ ERD Chen, không tự động xem mọi bảng là một thực thể �
 | SHIPPER — ASSIGNMENT | SHIPPER `0..N`, ASSIGNMENT `1..1` | Một shipper có thể nhận nhiều lần phân công |
 | VEHICLE — ASSIGNMENT | VEHICLE `0..N`, ASSIGNMENT `1..1` | Một xe có thể được dùng ở nhiều lần phân công khác thời điểm |
 | SHIPMENT — TRACKING_LOG | SHIPMENT `1..N` sau khi tạo thành công, TRACKING_LOG `1..1` | Mỗi đơn có ít nhất sự kiện tạo đơn; mỗi log thuộc một đơn |
-| SHIPMENT — PAYMENT | SHIPMENT `0..N`, PAYMENT `1..1` | Đơn có thể chưa thu khoản nào; một đơn có các giao dịch thu phí, thu COD và nộp COD |
+| SHIPMENT — PAYMENT | SHIPMENT `0..3`, PAYMENT `1..1` | Trong MVP, mỗi đơn có tối đa ba giao dịch (thu phí, thu COD, nộp COD) |
+| ASSIGNMENT — PAYMENT COD | ASSIGNMENT `0..2`, PAYMENT COD `1..1` | Chỉ hai giao dịch COD gắn với assignment giao thành công; `SHIPPING_FEE` không có assignment |
+| SHIPPER — VEHICLE hiện tại | SHIPPER `0..1`, VEHICLE `0..1` | Liên kết tùy chọn mỗi phía; lịch sử xe giao lưu ở assignment |
+| ADMIN — TRACKING_LOG | ADMIN `0..N`, TRACKING_LOG `1..1` | Mỗi log gắn Admin thực hiện; một Admin có thể tạo nhiều log |
+| ADMIN — PAYMENT | ADMIN `0..N`, PAYMENT `1..1` | Mỗi giao dịch do một Admin xác nhận |
 
 **Ràng buộc thời gian quan trọng:** Một vận đơn **được phép có nhiều bản ghi phân công trong lịch sử**, nhưng **tại cùng một thời điểm chỉ có tối đa một phân công đang hiệu lực**. Đây không phải chỉ là quan hệ 1:N thông thường, mà còn là quy tắc nghiệp vụ cần kiểm soát khi cập nhật.
 
@@ -1211,7 +1263,7 @@ Không nên lưu trực tiếp *tên shipper hiện tại* làm dữ liệu liê
 | UNIQUE | `shipments.tracking_code`, `admins.username`, `vehicles.plate_number` |
 | UNIQUE có điều kiện nghiệp vụ | Một xe không được gán đồng thời cho hai shipper hiện tại; cần thiết kế khóa/constraint phù hợp |
 | NOT NULL | Người gửi, người nhận, địa chỉ giao, trọng lượng của vận đơn |
-| CHECK | `weight_kg > 0`, `capacity_kg > 0`, `shipping_fee >= 0`, `cod_amount >= 0` |
+| CHECK | `weight_kg > 0`, `capacity_kg > 0`, `shipping_fee > 0`, `cod_amount >= 0` |
 | DEFAULT | Trạng thái vận đơn ban đầu `CHO_PHAN_CONG`, trạng thái hồ sơ ban đầu theo quy tắc nhóm |
 | FK khi xóa | Không cho xóa hồ sơ gây mất lịch sử vận đơn; ưu tiên ngừng hoạt động/soft delete |
 
@@ -1247,7 +1299,7 @@ CREATE TABLE dbo.service_types (
     is_active BIT NOT NULL
         CONSTRAINT DF_service_types_active DEFAULT (1),
     CONSTRAINT CK_service_types_money CHECK (
-        base_fee >= 0 AND extra_kg_fee >= 0 AND surcharge_amount >= 0
+        base_fee > 0 AND extra_kg_fee >= 0 AND surcharge_amount >= 0
     ),
     CONSTRAINT CK_service_types_threshold CHECK (
         surcharge_threshold_kg IS NULL OR surcharge_threshold_kg > 0
@@ -1326,13 +1378,13 @@ FROM payments
 WHERE transaction_type = 'COD_COLLECTED';
 ```
 
-**Ví dụ 4 — Đối soát COD theo shipper và ngày thu COD:**
+**Ví dụ 4 — Đối soát COD theo shipper và ngày Admin ghi nhận thu COD:**
 
 ```sql
 SELECT
     a.shipper_id,
     sh.name AS shipper_name,
-    CAST(c.recorded_at AS DATE) AS cod_collection_date,
+    CAST(c.recorded_at AS DATE) AS cod_recorded_date,
     SUM(c.amount) AS cod_collected,
     SUM(COALESCE(r.amount, 0)) AS cod_remitted,
     SUM(c.amount - COALESCE(r.amount, 0)) AS cod_pending
@@ -1347,18 +1399,18 @@ LEFT JOIN payments AS r
  AND r.transaction_type = 'COD_REMITTED'
 WHERE c.transaction_type = 'COD_COLLECTED'
 GROUP BY a.shipper_id, sh.name, CAST(c.recorded_at AS DATE)
-ORDER BY cod_collection_date, shipper_name;
+ORDER BY cod_recorded_date, shipper_name;
 ```
 
-Truy vấn giả định **mỗi vận đơn chỉ có một giao dịch `COD_COLLECTED` và một `COD_REMITTED`**, được bảo vệ bằng UNIQUE theo `(shipment_id, transaction_type)`. Như vậy `LEFT JOIN` không nhân bản khoản tiền. Lọc shipper và ngày **trên alias `c`**, dùng tham số `PreparedStatement`; kết quả `COD đã nộp` là tổng các khoản **đã ghi nhận tới thời điểm chạy truy vấn**, ngay cả khi ngày nộp khác ngày thu. Nếu cần báo cáo số nộp trong riêng từng ngày, đó là một chỉ số khác lọc `r.recorded_at`.
+Truy vấn giả định **mỗi vận đơn chỉ có một giao dịch `COD_COLLECTED` và một `COD_REMITTED`**, được bảo vệ bằng UNIQUE theo `(shipment_id, transaction_type)`. Như vậy `LEFT JOIN` không nhân bản khoản tiền. Lọc shipper và ngày **trên alias `c`**, dùng tham số `PreparedStatement` (ví dụ `c.recorded_at >= ? AND c.recorded_at < DATEADD(DAY, 1, ?)` để lấy đủ ngày kết thúc); kết quả `COD đã nộp` là tổng các khoản **đã ghi nhận tới thời điểm chạy truy vấn**, ngay cả khi ngày nộp khác ngày thu. Nếu cần báo cáo số nộp trong riêng từng ngày, đó là một chỉ số khác lọc `r.recorded_at`.
 
-**Ví dụ kiểm soát lịch sử:** VD001 từng gán SP001 rồi bỏ gán, sau đó SP002 giao thành công. `COD_COLLECTED.assignment_id` và `COD_REMITTED.assignment_id` đều trỏ tới assignment của **SP002**; không gán doanh số COD cho SP001.
+**Ví dụ kiểm soát lịch sử:** VD001 từng gán SP001 rồi bỏ gán **trước khi lấy hàng**, sau đó SP002 giao thành công. `COD_COLLECTED.assignment_id` và `COD_REMITTED.assignment_id` đều trỏ tới assignment của **SP002**; không gán doanh số COD cho SP001.
 
 Các truy vấn này dùng cho Dashboard và Reports. **Không cộng COD vào doanh thu phí vận chuyển.** Khi thống kê theo kỳ, phải phân biệt **ngày tạo đơn, ngày giao thành công, ngày thu tiền và ngày nộp COD**, không trộn mốc thời gian.
 
 ### 8.11. Transaction và ACID — Giao dịch và tính toàn vẹn
 
-**Kiến thức:** `START TRANSACTION`, `COMMIT`, `ROLLBACK`; các thuộc tính **ACID**: Atomicity (nguyên tử), Consistency (nhất quán), Isolation (cô lập), Durability (bền vững).
+**Kiến thức:** `BEGIN TRANSACTION`, `COMMIT`, `ROLLBACK` trong T-SQL (với JDBC là `setAutoCommit(false)` rồi `commit()`/`rollback()`); các thuộc tính **ACID**: Atomicity (nguyên tử), Consistency (nhất quán), Isolation (cô lập), Durability (bền vững).
 
 **Ví dụ nghiệp vụ phân công:** Một lần phân công hợp lệ cần đồng thời (1) thêm `assignments`, (2) cập nhật trạng thái `shipments`, (3) thêm `tracking_logs`.
 
@@ -1373,7 +1425,7 @@ flowchart TD
     F -->|Không| H["ROLLBACK"]
 ```
 
-Nếu bước cập nhật trạng thái hoặc lưu lịch sử thất bại thì **không được để tồn tại phân công dở dang**. Trong JDBC, transaction dùng cùng `Connection` với `setAutoCommit(false)`, sau đó `commit()` hoặc `rollback()`.
+Nếu bước cập nhật trạng thái hoặc lưu lịch sử thất bại thì **không được để tồn tại phân công dở dang**. Trong JDBC, transaction dùng cùng `Connection` với `setAutoCommit(false)`, sau đó `commit()` hoặc `rollback()`. Trong script T-SQL, bắt đầu bằng `BEGIN TRANSACTION` (không dùng `START TRANSACTION` kiểu hệ CSDL khác).
 
 **Lưu ý về tính đồng thời:** Kiểm tra "chưa có phân công đang hiệu lực" **trước** khi ghi chưa đủ nếu hai thao tác cùng chạy. Khi triển khai cần bảo đảm kiểm tra và ghi diễn ra an toàn trong transaction (ví dụ khóa dòng liên quan, ràng buộc dữ liệu và kiểm tra kết quả cập nhật). Dù ứng dụng chỉ có một loại tài khoản Admin, đây vẫn là nguyên tắc Database quan trọng.
 
@@ -1387,9 +1439,9 @@ Nếu bước cập nhật trạng thái hoặc lưu lịch sử thất bại th
 | `shipments(status, created_at)` | Lọc trạng thái theo ngày |
 | `customers.phone` | Tìm khách hàng theo số điện thoại |
 | `assignments(shipment_id, status)` | Tìm phân công đang hiệu lực của một vận đơn |
-| `tracking_logs(shipment_id, changed_at)` | Hiển thị timeline theo thời gian |
+| `tracking_logs(shipment_id, changed_at, tracking_id)` | Hiển thị timeline theo thời gian, dùng `tracking_id` để phân xử thứ tự khi cùng giây |
 | `payments(transaction_type, recorded_at)` và `assignments(assignment_id, shipper_id)` | Lọc thu COD theo ngày và JOIN shipper qua assignment |
-| `payments(shipment_id, transaction_type)` (`UNIQUE` trong v1.2) | Ngăn ghi nhận trùng phí/thu COD/nộp COD |
+| `payments(shipment_id, transaction_type)` (`UNIQUE` trong v1.3) | Ngăn ghi nhận trùng phí/thu COD/nộp COD |
 | `payments(assignment_id, transaction_type)` | Truy vấn thu/nộp COD từ lần phân công giao thành công |
 
 Các index do `PRIMARY KEY` và `UNIQUE` tạo ra không cần tạo trùng. Với SQL Server, chỉ mục duy nhất có điều kiện (filtered unique index) đặc biệt hữu ích cho `assignments.status = ACTIVE` và `shippers.vehicle_id IS NOT NULL`. Với dữ liệu nhỏ của đồ án, nhóm chỉ cần chứng minh đã chọn index có lý do, không nhất thiết làm đánh giá hiệu năng phức tạp.
@@ -1468,9 +1520,9 @@ Không cần cố triển khai tất cả những tính năng mở rộng này c
 1. Tạo vận đơn: `shipments` và `tracking_logs` cùng được lưu; nếu lỗi giữa chừng thì rollback.
 2. Phân công: không tạo hai phân công đang hiệu lực cho cùng một đơn; không cho gán xe bảo trì/quá tải.
 3. Đổi trạng thái: chặn chuyển sai; mỗi lần chuyển hợp lệ có lịch sử.
-4. Thu phí/COD: chỉ ghi nhận đúng điều kiện, không thu/nộp trùng; mỗi nộp COD có thu trước đó cùng đơn và shipper; COD không tính là doanh thu phí.
+4. Thu phí/COD: chỉ ghi nhận đúng điều kiện, không thu/nộp trùng; mỗi nộp COD có thu trước đó cùng đơn và shipper; COD không tính là doanh thu phí. Kiểm thử đơn `DA_GIAO` nhưng **chưa xác nhận thu COD** hiển thị riêng.
 5. Ràng buộc: nhập trọng lượng âm hoặc tham chiếu khách hàng không tồn tại thì hệ thống/DB từ chối.
-6. Thống kê: đối soát theo shipper/ngày thu COD phải đúng `đã thu - đã nộp = còn phải nộp`; Dashboard và Báo cáo phải khớp Microsoft SQL Server.
+6. Thống kê: đối soát theo shipper/ngày Admin ghi nhận thu COD phải đúng `đã thu - đã nộp = còn phải nộp`; Dashboard và Báo cáo phải khớp Microsoft SQL Server.
 
 **Kết luận cho môn Database:** Trọng tâm nên là **ERD → mô hình quan hệ 9 bảng → chuẩn hóa 3NF → khóa/ràng buộc → SQL JOIN và thống kê → transaction/ACID → JDBC**. Đây là nền tảng học thuật trực tiếp phục vụ đồ án; các tính năng Database nâng cao là tùy chọn.
 
@@ -1490,9 +1542,10 @@ Không cần cố triển khai tất cả những tính năng mở rộng này c
 1. Cả nhóm chốt ERD, tên bảng, class Model và quy tắc nghiệp vụ **trước** khi tách code.
 2. Thống nhất tên các trạng thái và giao diện phương thức giữa module.
 3. Mỗi người có phần Java Swing + xử lý OOP + truy vấn Database.
-4. Tích hợp theo từng chức năng, không đợi đến lúc mọi người làm xong.
-5. Thành viên 1 hỗ trợ báo cáo; thành viên 2/3/4 hỗ trợ chéo khi module nặng.
-6. Mỗi thành viên phải giải thích được các class, bảng và truy vấn mà phần mình sử dụng.
+4. Chỉ định chủ sở hữu `ShipmentService`, `DispatchService`, `TrackingService`, `PaymentService` và DAO dùng chung; không tạo API trùng chức năng.
+5. Tích hợp từng chức năng; phần báo cáo/Dashboard do thành viên 1 phối hợp thành viên 4 để cân bằng tải.
+6. Review chéo thay đổi ảnh hưởng nhiều module.
+7. Mỗi thành viên phải giải thích được các class, bảng và truy vấn mà phần mình sử dụng.
 
 ---
 
@@ -1557,6 +1610,13 @@ Thử phân công xe bảo trì, giao quá tải, giao đơn đã hủy, tạo v
 - [ ] **COD:** Không thể tạo COD khi thiếu assignment `DELIVERED`, không thể nộp trước thu; chỉ được ghi mỗi loại một lần; khoản nộp bằng đúng COD đã thu.
 - [ ] **Đối soát theo ngày:** Thu COD ngày 28 nhưng nộp ngày 29, báo cáo theo kỳ thu ngày 28 vẫn cộng khoản đã nộp đến thời điểm xem; COD không cộng doanh thu phí.
 - [ ] **Ràng buộc DB:** Không lưu hai assignment `ACTIVE` cho cùng vận đơn; composite FK từ `payments` không cho tham chiếu assignment thuộc vận đơn khác.
+- [ ] **Đồng thời:** Hai thao tác cùng phân công đơn khác nhau cho shipper chỉ còn 1 suất (hoặc xe gần hết tải) không thể làm vượt giới hạn.
+- [ ] **COD đơn giản:** `COD_COLLECTED` ghi nhận tiền người nhận trả **cho shipper** (tiền mặt/chuyển khoản/ví); không đưa trường hợp chuyển trực tiếp về chi nhánh vào công nợ shipper.
+- [ ] **COD chưa xác nhận:** Đơn `DA_GIAO`, COD > 0 nhưng chưa có `COD_COLLECTED` nằm ở danh sách chưa xác nhận; không hiển thị "đã hoàn tất đối soát".
+- [ ] **Phí và giới hạn:** Kiểm thử cân nặng 1 kg, 1,01 kg, 3 kg, 3,01 kg, 5 kg, 5,01 kg; dịch vụ ngừng hoạt động không tạo đơn mới; mọi đơn có phí dương.
+- [ ] **Lịch sử và thời gian:** Hủy trước lấy hàng đóng assignment đúng lý do; giao lại cùng assignment; timeline sắp `changed_at` rồi `tracking_id`; lọc ngày đúng biên cuối.
+- [ ] **Mã tham chiếu:** Một lần nộp COD cho nhiều đơn có thể sử dụng cùng mã chuyển khoản; UNIQUE chỉ chống trùng theo `(shipment_id, transaction_type)`.
+- [ ] **Hành vi giao diện:** Các truy vấn chậm không làm treo Swing; các nút thu/nộp có hộp xác nhận trước khi commit.
 
 ### 11.2. Tiêu chí học thuật OOP
 
@@ -1674,17 +1734,17 @@ courier-management/
 - **9 bảng dữ liệu dự kiến**: `admins`, `customers`, `shippers`, `vehicles`, `service_types`, `shipments`, `assignments`, `tracking_logs`, `payments`.
 - **Giữ lịch sử phân công và Tracking**; không chuyển sang phương án rút gọn 7 bảng.
 - **Thanh toán/COD theo Claude:** Tiền mặt, chuyển khoản, ví điện tử (chỉ ghi nhận); ghi nhận thu phí, COD đã thu, COD shipper đã nộp; đối soát theo shipper/ngày bằng bảng `payments`.
-- **OOP theo Claude, có quy tắc mô phỏng v1.2:** Kế thừa `Employee → Shipper`, `Vehicle → Motorbike/Truck/Van`, `BaseManagementPanel → các Panel CRUD`; `PaymentMethod` interface; **Strategy tính phí thật sự khác nhau**; DAO và Factory; State tùy chọn.
+- **OOP theo Claude, có quy tắc mô phỏng v1.3:** Kế thừa `Employee → Shipper`, `Vehicle → Motorbike/Truck/Van`, `BaseManagementPanel → các Panel CRUD`; `PaymentMethod` interface; **Strategy tính phí thật sự khác nhau**; DAO và Factory; State tùy chọn.
 - **Đối soát COD đúng lần giao:** `payments.assignment_id` trỏ tới assignment `DELIVERED`; shipper được JOIN qua `assignments.shipper_id`, không nhân đôi cột shipper trong payments.
 - **Dữ liệu giá duy nhất:** `service_types` là nguồn các con số cấu hình; `shipping_fee` của mỗi vận đơn là giá đã chốt.
 - **Quản lý nhóm:** Làm module Customer CRUD làm mẫu, Git PR, thống nhất script `01_schema.sql` và dữ liệu demo từ đầu.
 
 ### Đề xuất cần xác nhận khi thiết kế ERD/triển khai
 
-- **Con số mô phỏng v1.2** của phụ phí/ngưỡng cân nặng có được cả nhóm duyệt không; hiện **không thêm phụ phí khoảng cách/khu vực**.
+- **Con số mô phỏng v1.3** của phụ phí/ngưỡng cân nặng có được cả nhóm duyệt không; hiện **không thêm phụ phí khoảng cách/khu vực**.
 - Giới hạn 3 lần giao thất bại có phù hợp đề bài giảng viên không.
 - Mức kiểm tra tải trọng/số đơn tối đa cho từng shipper; có duyệt chính sách xe tải không nhận Same-day trong bài mô phỏng không.
-- Quy tắc chi tiết về ngày hiệu lực và điều kiện thanh toán phí vận chuyển.
+- Điều kiện thu phí và ngày COD đã được làm rõ ở Mục 5.9; nhóm chỉ cần xác nhận các quy tắc mô phỏng này khi chốt đặc tả.
 - Thiết kế SQL cuối cùng (bao gồm composite FK COD và UNIQUE assignment ACTIVE), phiên bản Microsoft SQL Server và tên các class/phương thức.
 - Thời gian thực hiện và phân công thực tế cho từng thành viên; yêu cầu bắt buộc về View/Procedure/Trigger từ giảng viên.
 
@@ -1692,18 +1752,18 @@ courier-management/
 
 ---
 
-## PHỤ LỤC A. Ma trận quyết định thiết kế và tiêu chí bàn giao v1.2
+## PHỤ LỤC A. Ma trận quyết định thiết kế và tiêu chí bàn giao v1.3
 
 | Quyết định | Trạng thái | Minh chứng để khóa thiết kế |
 |---|---|---|
 | Java Swing + SQL Server/JDBC, 1 Admin, 4 thành viên | **Người dùng đã chốt** | UI/kiến trúc Mục 3 |
 | 9 phân hệ, 9 bảng dự kiến | **Người dùng đã chốt phạm vi** | Mục 5 và 6; số bảng có thể rà lại khi chuẩn hóa, không tự tăng |
 | Thu phí, thu COD, nộp COD và đối soát theo shipper/ngày | **Người dùng đã chốt nghiệp vụ** | Mục 5.9, 6.3, 8.10; test nộp khác ngày thu |
-| `payments.assignment_id` thay cho `payments.shipper_id` | **Đề xuất kỹ thuật v1.2** | Composite FK, query JOIN, test đổi shipper |
-| Ba Strategy có công thức khác biệt (cấu hình ở DB) | **Đề xuất kỹ thuật v1.2** | 5 case tính phí và Class Diagram |
-| `Motorbike` giới hạn 20kg; `Truck` không nhận Same-day | **Quy tắc mô phỏng v1.2, cần nhóm duyệt** | Test phân công và method override |
+| `payments.assignment_id` thay cho `payments.shipper_id` | **Đề xuất kỹ thuật v1.3** | Composite FK, query JOIN, test đổi shipper |
+| Ba Strategy có công thức khác biệt (cấu hình ở DB) | **Đề xuất kỹ thuật v1.3** | 5 case tính phí và Class Diagram |
+| `Motorbike` giới hạn 20kg; `Truck` không nhận Same-day | **Quy tắc mô phỏng v1.3, cần nhóm duyệt** | Test phân công và method override |
 | `BaseManagementPanel`, `Employee/Shipper`, `Vehicle/subclasses`, `PaymentMethod` | **Người dùng đã chọn hướng OOP** | UML Class Diagram và demo đa hình |
-| Strategy + DAO + Factory, State không bắt buộc | **Phạm vi v1.2** | Demo tạo đơn và thanh toán, giải thích pattern |
+| Strategy + DAO + Factory, State không bắt buộc | **Phạm vi v1.3** | Demo tạo đơn và thanh toán, giải thích pattern |
 | VIEW/Procedure/Trigger | **Phụ thuộc giảng viên** | Chỉ thêm nếu đề cương bắt buộc hoặc có use case hợp lý |
 
 **Definition of Done (tiêu chí hoàn thành để bắt đầu lập trình):**
@@ -1735,3 +1795,26 @@ courier-management/
 - [ ] Chỉ sử dụng `trustServerCertificate=true` cho môi trường lab/DEV với chứng chỉ tự ký; không đưa mật khẩu thật vào mã nguồn/Git.
 
 **Nguồn tra cứu kỹ thuật:** Microsoft Learn, tài liệu *CREATE INDEX (Transact-SQL)* và *Microsoft JDBC Driver for SQL Server / Connecting with encryption*. Các ví dụ trong tài liệu này là mô phỏng phục vụ thiết kế, chưa phải toàn bộ `01_schema.sql` có thể chạy độc lập.
+
+
+---
+
+## PHỤ LỤC C. Những điều chỉnh chính từ v1.2 lên v1.3 (08/11/2026)
+
+| Nhóm nội dung | Quyết định v1.3 | Mục tham chiếu |
+|---|---|---|
+| Phạm vi | **Không thêm phân hệ, bảng, vai trò hay quy trình kế toán**; ưu tiên demo đơn giản, có kiểm thử | 0.3; 1.4 |
+| COD và phương thức | COD người nhận trả **cho shipper** kể cả chuyển khoản/ví; shipper nộp lại chi nhánh; không xử lý tiền chuyển trực tiếp cho công ty | 5.9 |
+| Ngày đối soát | Dùng `COD_COLLECTED.recorded_at` = ngày Admin ghi nhận trên hệ thống; `COD_REMITTED.recorded_at` là ngày nộp, có thể khác | 2.2; 3.3; 5.9; 8.10 |
+| Đơn giao xong chưa có COD | Liệt kê riêng ở trạng thái **Chưa xác nhận thu COD**, không coi số dư bằng 0 là đã đối soát | 5.9; 5.10; 11 |
+| Phí vận chuyển | Chỉ cho ghi nhận khi đơn đã được lấy; không hoàn phí/không hỗ trợ miễn phí vận chuyển trong MVP | 5.6; 5.9 |
+| Phân công/giao lại | Giao lại với **cùng assignment và shipper/xe**; đổi shipper chỉ trước khi lấy hàng | 5.7; 5.8 |
+| Trạng thái nhất quán | Ma trận `ShipmentStatus` ↔ `Assignment.status` và cặp `end_reason` rõ ràng | 5.8; 6.4 |
+| Chống ghi sai | Transaction cho nhiều bảng; khóa/kiểm tra lại năng lực shipper và tải xe khi lưu; unique index chặn trùng assignment cùng đơn | 5.7; 6.4; 8.11 |
+| Báo cáo | Xác định mốc ngày theo đúng bảng gốc; ngày giao lấy từ tracking; COD tách khỏi doanh thu phí | 5.2; 5.10; 8.10 |
+| SQL Server | `BEGIN TRANSACTION` thay `START TRANSACTION`, `base_fee > 0`, bổ sung kiểm soát miền trạng thái và hướng sinh mã đơn | 6.2; 8.7; 8.11 |
+| Kiểm thử và nhóm | Bổ sung test biên, test đồng thời, test COD chưa thu; làm rõ người sở hữu Service/DAO | 9; 11 |
+
+**Cố ý không bổ sung trong v1.3:** bảng đối soát thứ 10, mã lô nộp COD bắt buộc, thanh toán một phần, hoàn tiền điện tử, chứng từ điều chỉnh, đổi shipper sau khi lấy hàng, ứng dụng shipper, tài khoản nhiều vai trò, bản đồ/GPS, thời hạn giao thực tế và các Design Pattern không có nhu cầu sử dụng.
+
+> **Trạng thái tài liệu:** Đặc tả nghiệp vụ/kiến trúc đã được rà soát để chốt ERD/UML. Các DDL đầy đủ, UML cuối cùng và mã Java vẫn là bước tiếp theo; các quy tắc mô phỏng (giá, số lần thất bại, tải trọng, loại xe) là baseline phục vụ đồ án, không phải chính sách vận hành ngoài đời.
