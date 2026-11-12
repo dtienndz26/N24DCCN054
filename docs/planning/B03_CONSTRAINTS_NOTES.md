@@ -2,12 +2,12 @@
 
 Ngày thực hiện: **12/11/2026**. Phạm vi: **B03, Implementation Plan v1.0 / Project Description v1.3**.
 
-**Kết quả:** Schema B02+B03 đã chạy thành công trên database thử nghiệm mới, tách biệt. Bộ kiểm thử đạt **153/153 ca: 45 hợp lệ, 108 bị từ chối đúng dự kiến; 0 FAIL; 0 transaction mở**. Chờ chủ dự án kiểm tra/nghiệm thu. Không thực hiện B04–B06.
+**Trạng thái: B03 đã hoàn thành và được chủ dự án chốt nghiệm thu ngày 12/11/2026.** Schema B02+B03 đã chạy thành công trên database thử nghiệm mới, tách biệt. Bộ kiểm thử đạt **153/153 ca: 45 hợp lệ, 108 bị từ chối đúng dự kiến; 0 FAIL; 0 transaction mở**. Chủ dự án đã chạy lại trong SSMS và xác nhận **153 PASS, 0 FAIL, 0 transaction mở**. Không thực hiện B04–B06.
 
 ## 1. Nguồn local và trạng thái trước khi sửa
 
 - Làm trực tiếp trong `E:\Projects\Courier-Management-System`, không giải nén hoặc dùng schema từ ZIP.
-- Nhánh hiện tại: `feature/b03-db-constraints`; HEAD lúc bắt đầu: `7ba491e`, `Merge pull request #8 from dtienndz26/feature/b02-sql-schema`.
+- Nhánh lúc bắt đầu triển khai B03: `feature/b03-db-constraints`; HEAD lúc bắt đầu: `7ba491e`, `Merge pull request #8 from dtienndz26/feature/b02-sql-schema`.
 - Ban đầu không có file tracked bị sửa. Có sẵn file untracked `docs/planning/CLASS_OWNERSHIP.md`; giữ nguyên.
 - `sql/01_schema.sql` local ban đầu dài 7.875 byte, gồm 9 bảng, 71 cột, 9 IDENTITY, 11 DEFAULT và 1 computed column; chưa có PK/FK/UQ/CHECK/index B03.
 - Đã đối chiếu Project Description v1.3, `Planning_v1.md`, `decisions.md`, `data-dictionary.md`, `business-rules.md`, `relational-model.md`, `api-contracts.md`, schema và `sql/B02_SCHEMA_NOTES.md`.
@@ -23,7 +23,7 @@ Ngày thực hiện: **12/11/2026**. Phạm vi: **B03, Implementation Plan v1.0 
 | [sql/tests/b03_constraints_tests.sql](../../sql/tests/b03_constraints_tests.sql) | Bộ kiểm thử độc lập cho database thử nghiệm trống |
 | [B03_CONSTRAINTS_NOTES.md](B03_CONSTRAINTS_NOTES.md) | Báo cáo, kết quả, hướng dẫn và giới hạn xác minh |
 
-Đã so sánh tất cả khối `CREATE TABLE` với `git show HEAD:sql/01_schema.sql`, bỏ qua comment: **giống hệt nhau**. Tên/thứ tự cột, kiểu/độ dài/precision/scale, NULL, IDENTITY, DEFAULT và biểu thức computed không đổi. Chỉ sửa các comment/thông báo trạng thái liên quan B03 và bổ sung DDL ràng buộc/index.
+Đã so sánh tất cả khối `CREATE TABLE` với baseline B02 tại commit `7ba491e` (`HEAD` lúc bắt đầu triển khai), bỏ qua comment: **giống hệt nhau**. Tên/thứ tự cột, kiểu/độ dài/precision/scale, NULL, IDENTITY, DEFAULT và biểu thức computed không đổi. Chỉ sửa các comment/thông báo trạng thái liên quan B03 và bổ sung DDL ràng buộc/index.
 
 | Bảng | Số cột | PK |
 |---|---:|---|
@@ -163,6 +163,21 @@ Ca âm chỉ PASS khi đúng mã lỗi (547 cho FK/CHECK, 2627 cho PK/UQ, 2601 c
 Trong quá trình hoàn thiện bộ kiểm thử đã sửa hai vấn đề của chính bộ chạy: giới hạn đếm IDENTITY vào bảng người dùng (loại bảng nội bộ SQL Server) và bắt lỗi trong batch động để OUTPUT không mất khi THROW. Số liệu 153/153 ở trên là lần chạy sau các sửa này.
 
 Không kết nối ghi, DROP hay dựng lại `CourierManagementDB`. Database thử nghiệm được giữ lại để chủ dự án kiểm tra, chỉ chứa schema; các IDENTITY có thể tăng dù dữ liệu rollback. Không reseed và không yêu cầu ID liên tục. Dữ liệu test và hash giả chỉ nằm trong transaction rollback, không phải seed B04 hoặc tài khoản đăng nhập demo.
+
+### 6.1. Xác nhận nghiệm thu của chủ dự án
+
+Ngày **12/11/2026**, chủ dự án xác nhận đã chạy lại bộ kiểm thử trong SSMS theo hướng dẫn trên database thử nghiệm `CourierManagement_B03_Test_20261112_01`, với kết quả:
+
+| Nội dung | Kết quả được chủ dự án xác nhận |
+|---|---|
+| Ca PASS | 153 |
+| Ca FAIL | 0 |
+| Transaction còn mở | 0 |
+| Quyết định | **Chốt nghiệm thu B03** |
+
+Đây là kết quả chạy lại do chủ dự án báo cáo, bổ sung cho lần kiểm thử qua `sqlcmd` ở trên; không phải một lần chạy SQL mới trong lượt cập nhật báo cáo này. Phạm vi nghiệm thu là schema/ràng buộc/index B03, bảo toàn cấu trúc B02; các giới hạn ở mục 8 vẫn giữ nguyên.
+
+Lúc cập nhật biên bản, working tree local đang ở nhánh `develop`, HEAD `c792200` (`add class structure`), không có thay đổi chưa commit trước khi sửa. Lượt cập nhật này chỉ sửa báo cáo, không đổi nhánh, không chạy SQL hoặc tác động `CourierManagementDB`, không commit/push Git và chưa bắt đầu B04–B06.
 
 ## 7. Chạy lại trong SSMS
 
