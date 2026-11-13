@@ -219,7 +219,7 @@ Không tạo thư mục hoặc lớp chưa có nhu cầu. Có thể gom `strateg
 
 ## 5. Quy ước Git/GitHub đơn giản
 
-1. Chỉ dùng **`main` là nhánh tích hợp ổn định**; mỗi nhiệm vụ dùng nhánh `feature/<ten-viec>` hoặc `fix/<ten-loi>`. Chưa cần `dev`, `staging`, CI/CD hay `PROD`.
+1. Chỉ dùng **`develop` là nhánh tích hợp ổn định**; mỗi nhiệm vụ dùng nhánh `feature/<ten-viec>` hoặc `fix/<ten-loi>`. Chưa cần `dev`, `staging`, CI/CD hay `PROD`.
 2. Chia Pull Request nhỏ, ưu tiên một module hoặc một nhiệm vụ cụ thể. PR cần ghi *làm gì*, *cách chạy/test*, *có thay đổi SQL hay không*.
 3. Ít nhất **một thành viên khác review** PR trước khi merge vào `main`.
 4. Sau merge, mỗi người `git pull` trước khi làm tiếp; tránh sửa đồng thời `01_schema.sql` hoặc enum dùng chung mà không thông báo.
