@@ -1,17 +1,32 @@
 
 package com.courier.ui;
 
+import com.courier.service.AdminSession;
+import com.courier.service.AuthenticationService;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 
 public final class LoginFrame extends JFrame {
 
+    private static final String AUTH_FAILED = "Tên đăng nhập hoặc mật khẩu không đúng.";
+    private static final String DATA_ERROR = "Không thể truy cập dữ liệu đăng nhập. Vui lòng thử lại.";
+    private final AuthenticationService authenticationService;
     private final JTextField username = new JTextField(22);
     private final JPasswordField password = new JPasswordField(22);
+    private final JButton enter = new JButton("Đăng nhập");
+    private boolean loginInProgress;
+    private volatile boolean closed;
 
-    public LoginFrame() {
+    public LoginFrame(AuthenticationService authenticationService) {
         super("SwiftShip - Đăng nhập");
+        this.authenticationService = Objects.requireNonNull(authenticationService);
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setResizable(false);
@@ -75,10 +90,10 @@ public final class LoginFrame extends JFrame {
                 new FlowLayout(FlowLayout.RIGHT, 8, 0)
         );
 
-        JButton enter = new JButton("Đăng nhập");
         JButton exit = new JButton("Thoát");
+        exit.setDefaultCapable(false);
 
-        enter.addActionListener(e -> openMainFrame());
+        enter.addActionListener(e -> login());
         exit.addActionListener(e -> dispose());
 
         actions.add(enter);
@@ -93,9 +108,95 @@ public final class LoginFrame extends JFrame {
         setLocationRelativeTo(null);
     }
 
-    private void openMainFrame() {
-        MainFrame mainFrame = new MainFrame();
-        mainFrame.setVisible(true);
-        dispose();
+    private void login() {
+        if (loginInProgress || closed) return;
+
+        String enteredUsername = username.getText();
+        char[] enteredPassword = password.getPassword();
+        password.setText("");
+        if (enteredUsername.trim().isEmpty() || enteredPassword.length == 0) {
+            Arrays.fill(enteredPassword, '\0');
+            showMessage(AUTH_FAILED);
+            return;
+        }
+
+        setBusy(true);
+        SwingWorker<Optional<AdminSession>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected Optional<AdminSession> doInBackground() throws SQLException {
+                try {
+                    if (closed) return Optional.empty();
+                    Optional<AdminSession> result = authenticationService.login(enteredUsername, enteredPassword);
+                    if (closed || isCancelled()) {
+                        result.ifPresent(authenticationService::logout);
+                        return Optional.empty();
+                    }
+                    return result;
+                } finally {
+                    Arrays.fill(enteredPassword, '\0');
+                }
+            }
+
+            @Override
+            protected void done() {
+                AdminSession receivedSession = null;
+                boolean transferred = false;
+                try {
+                    Optional<AdminSession> result = get();
+                    receivedSession = result.orElse(null);
+                    if (closed || !isDisplayable()) return;
+                    if (result.isEmpty() || !result.get().isValid()) {
+                        showMessage(AUTH_FAILED);
+                        return;
+                    }
+                    MainFrame mainFrame = new MainFrame(authenticationService, result.get());
+                    mainFrame.setVisible(true);
+                    transferred = true;
+                    dispose();
+                } catch (CancellationException e) {
+                    // Also wipe below if canceled before doInBackground could run.
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    showMessage(DATA_ERROR);
+                } catch (ExecutionException e) {
+                    showMessage(e.getCause() instanceof SQLException ? DATA_ERROR
+                            : "Đã xảy ra lỗi khi đăng nhập. Vui lòng thử lại.");
+                } finally {
+                    if (receivedSession != null && !transferred) {
+                        authenticationService.logout(receivedSession);
+                    }
+                    Arrays.fill(enteredPassword, '\0');
+                    if (!closed) setBusy(false);
+                }
+            }
+        };
+        // Closing invalidates unused results; cancel(true) cannot guarantee JDBC has stopped.
+        try {
+            worker.execute();
+        } catch (RuntimeException e) {
+            Arrays.fill(enteredPassword, '\0');
+            setBusy(false);
+            showMessage(DATA_ERROR);
+        }
+    }
+
+    private void setBusy(boolean busy) {
+        loginInProgress = busy;
+        enter.setEnabled(!busy);
+        username.setEnabled(!busy);
+        password.setEnabled(!busy);
+    }
+
+    private void showMessage(String message) {
+        if (!closed && isDisplayable()) {
+            JOptionPane.showMessageDialog(this, message, "Đăng nhập", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    @Override
+    public void dispose() {
+        closed = true;
+        password.setText("");
+        super.dispose();
     }
 }
