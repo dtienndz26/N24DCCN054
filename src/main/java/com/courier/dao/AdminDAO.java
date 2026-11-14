@@ -9,6 +9,20 @@ import java.util.Optional;
 
 /** Reads application accounts. Caller owns the connection and transaction. */
 public final class AdminDAO {
+    /** Checks the current database state without loading password_hash. */
+    public boolean isActiveById(Connection conn, int adminId) throws SQLException {
+        String sql = "SELECT is_active FROM dbo.admins WHERE admin_id = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, adminId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() && result.getBoolean("is_active");
+            }
+        } catch (SQLException e) {
+            throw new SQLException("Cannot read the admin status from SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+    }
+
     public Optional<Admin> findByUsername(Connection conn, String username) throws SQLException {
         String sql = """
                 SELECT admin_id, username, password_hash, is_active
