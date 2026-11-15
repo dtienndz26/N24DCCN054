@@ -3,6 +3,7 @@ package com.courier.ui;
 import com.courier.service.AdminSession;
 import com.courier.service.AuthenticationService;
 import com.courier.service.CustomerService;
+import com.courier.service.ShipperService;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
@@ -101,6 +102,8 @@ public class MainFrame extends JFrame {
                 panel = new DashboardPanel();
             }else if(function.equals("Khách hàng")){
                 panel = new CustomerPanel(new CustomerService(), session);
+            }else if(function.equals("Shipper")){
+                panel = new ShipperPanel(new ShipperService(), session);
             }
             else {
                 panel = new JPanel(new BorderLayout());
