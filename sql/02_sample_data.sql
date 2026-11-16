@@ -10,7 +10,7 @@
  * File UTF-8; chuoi tieng Viet dung N'...'. sqlcmd: them -f 65001.
  * Mot batch, khong GO; mot transaction cho toan bo du lieu mau.
  * Tai khoan demo: admin_demo. Chi luu BCrypt hash, khong ghi mat khau ro.
- * Hash tao/kiem chung bang pyca/bcrypt 5.0.0, prefix 2b, cost 12, salt ngau nhien.
+ * Hash tao bang at.favre.lib:bcrypt:0.10.2, prefix 2b, cost 12, salt ngau nhien.
  * Thong tin dang nhap duoc giao rieng cho chu du an, khong luu trong repository.
  * Ho so/so dien thoai/bien so la du lieu gia lap; email dung example.com.
  */
@@ -71,7 +71,7 @@ BEGIN TRY
         THROW 54003, N'B04: Database da co du lieu. Khong chay seed lan hai/ghi de; hay dung database moi.', 1;
 
     INSERT INTO dbo.admins (username, password_hash, is_active)
-    VALUES ('admin_demo', '$2b$12$0tqMYObvO.SPATXp8qByW.Yp6KCnYO31RMVXFGh3JBwWrGlCO2R9.', 1);
+    VALUES ('admin_demo', '$2b$12$VNMjqiixR/hIFBhXF9d5aet6XaLWQ9kXI51j7eJ7qH84P2OAIoIjO', 1);
 
     -- D04 muc 5: giu dung ca 5 tham so gia/nguong, khong tinh phi trong SQL.
     INSERT INTO dbo.service_types
