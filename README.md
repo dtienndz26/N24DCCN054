@@ -1,5 +1,7 @@
 # Courier Management System v1.3
 
+> **Cập nhật seed sau C05:** `sql/02_sample_data.sql` hiện tạo dữ liệu mở rộng (25 khách, 12 xe, 10 Shipper, 40 vận đơn). Hướng dẫn cài B04, số dòng 5/3/4/0 và `CustomerJdbcSmoke` ở các mục lịch sử bên dưới chỉ dành cho bộ seed B04 cũ; không chạy test B04 trên database dùng seed mới. Xem [hướng dẫn SQL hiện tại](sql/README.md) để tạo database mới và chạy schema → seed.
+
 Đồ án kết thúc học phần **Lập trình hướng đối tượng (OOP)** và **Cơ sở dữ liệu (Database)** của nhóm **4 sinh viên**, dùng **Java 21, Java Swing, Maven, JDBC và Microsoft SQL Server**.
 
 Phạm vi đã chốt: một loại tài khoản **Admin**, 9 menu (Dashboard, Khách hàng, Shipper, Phương tiện, Vận đơn, Điều phối, Theo dõi, Thanh toán/COD, Báo cáo) và đúng **9 bảng, 71 cột**. Nguồn nghiệp vụ là [Project Description v1.3 SQL Server](docs/specifications/Courier_Management_System_Project_Description_v1.3_SQLServer.md); không tự thay đổi quy tắc đã chốt.
