@@ -166,6 +166,19 @@ public final class ShipperDAO {
         }
     }
 
+    /** C05 changes only the current link; historical assignment vehicles are never updated. */
+    public int setCurrentVehicle(Connection conn, int shipperId, Integer vehicleId) throws SQLException {
+        try (PreparedStatement statement = conn.prepareStatement(
+                "UPDATE dbo.shippers SET vehicle_id = ? WHERE shipper_id = ?")) {
+            if (vehicleId == null) statement.setNull(1, java.sql.Types.INTEGER);
+            else statement.setInt(1, vehicleId);
+            statement.setInt(2, shipperId);
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("Không thể cập nhật phương tiện hiện tại của Shipper.", e);
+        }
+    }
+
     private static Shipper read(ResultSet rs) throws SQLException {
         return new Shipper(rs.getInt("shipper_id"), rs.getNString("name"), rs.getString("phone"),
                 rs.getNString("service_area"), ShipperWorkStatus.valueOf(rs.getString("work_status")),

@@ -4,6 +4,7 @@ import com.courier.service.AdminSession;
 import com.courier.service.AuthenticationService;
 import com.courier.service.CustomerService;
 import com.courier.service.ShipperService;
+import com.courier.service.VehicleService;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
@@ -94,6 +95,7 @@ public class MainFrame extends JFrame {
         );
 
         // Tạo các màn hình chức năng
+        VehicleService vehicleService = new VehicleService();
         for (String function : functions) {
 
             JPanel panel;
@@ -103,7 +105,9 @@ public class MainFrame extends JFrame {
             }else if(function.equals("Khách hàng")){
                 panel = new CustomerPanel(new CustomerService(), session);
             }else if(function.equals("Shipper")){
-                panel = new ShipperPanel(new ShipperService(), session);
+                panel = new ShipperPanel(new ShipperService(), vehicleService, session);
+            }else if(function.equals("Phương tiện")){
+                panel = new VehiclePanel(vehicleService, session);
             }
             else {
                 panel = new JPanel(new BorderLayout());

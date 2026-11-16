@@ -2,9 +2,11 @@ package com.courier.ui;
 
 import com.courier.model.Shipper;
 import com.courier.model.ShipperActiveShipment;
+import com.courier.model.Vehicle;
 import com.courier.model.enums.ShipperWorkStatus;
 import com.courier.service.AdminSession;
 import com.courier.service.ShipperService;
+import com.courier.service.VehicleService;
 import com.courier.service.ShipperService.ShipperDraft;
 import com.courier.service.ShipperService.ShipperException;
 import javax.swing.*;
@@ -20,6 +22,7 @@ import java.util.function.Consumer;
 
 public final class ShipperPanel extends JPanel {
     private final ShipperService service;
+    private final VehicleService vehicles;
     private final AdminSession session;
     private List<Shipper> displayedShippers = List.of();
     private boolean firstLoadStarted;
@@ -35,6 +38,8 @@ public final class ShipperPanel extends JPanel {
     private final JButton detailButton = new JButton("Xem chi tiết");
     private final JButton activeShipmentsButton = new JButton("Xem đơn đang nhận");
     private final JButton statusButton = new JButton("Tạm nghỉ");
+    private final JButton assignVehicleButton = new JButton("Gán / Đổi xe");
+    private final JButton unassignVehicleButton = new JButton("Bỏ xe");
     private final JLabel statusLabel = new JLabel(" ");
     private final DefaultTableModel tableModel = new DefaultTableModel(
             new Object[]{"Mã SP", "Họ và tên", "Số điện thoại", "Khu vực", "Trạng thái",
@@ -44,7 +49,12 @@ public final class ShipperPanel extends JPanel {
     private final JTable table = new JTable(tableModel);
 
     public ShipperPanel(ShipperService service, AdminSession session) {
+        this(service, new VehicleService(), session);
+    }
+
+    public ShipperPanel(ShipperService service, VehicleService vehicles, AdminSession session) {
         this.service = Objects.requireNonNull(service);
+        this.vehicles = Objects.requireNonNull(vehicles);
         this.session = Objects.requireNonNull(session);
         setLayout(new BorderLayout(10, 10));
         setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
@@ -77,8 +87,14 @@ public final class ShipperPanel extends JPanel {
         actions.add(detailButton);
         actions.add(statusButton);
         actions.add(activeShipmentsButton);
-        actions.add(statusLabel);
-        add(actions, BorderLayout.SOUTH);
+        JPanel vehicleActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        vehicleActions.add(assignVehicleButton);
+        vehicleActions.add(unassignVehicleButton);
+        vehicleActions.add(statusLabel);
+        JPanel footer = new JPanel(new GridLayout(2, 1, 0, 4));
+        footer.add(actions);
+        footer.add(vehicleActions);
+        add(footer, BorderLayout.SOUTH);
 
         addButton.addActionListener(event -> openEditor(null));
         editButton.addActionListener(event -> {
@@ -88,6 +104,8 @@ public final class ShipperPanel extends JPanel {
         detailButton.addActionListener(event -> showDetails());
         activeShipmentsButton.addActionListener(event -> loadActiveShipments());
         statusButton.addActionListener(event -> toggleStatus());
+        assignVehicleButton.addActionListener(event -> chooseVehicle());
+        unassignVehicleButton.addActionListener(event -> unassignVehicle());
         searchButton.addActionListener(event -> loadShippers(null, false));
         searchField.addActionListener(event -> loadShippers(null, false));
         refreshButton.addActionListener(event -> {
@@ -164,6 +182,9 @@ public final class ShipperPanel extends JPanel {
         detailButton.setEnabled(selected && !busy);
         statusButton.setEnabled(selected && !busy);
         activeShipmentsButton.setEnabled(selected && !busy && session.isValid());
+        assignVehicleButton.setEnabled(selected && !busy && session.isValid());
+        unassignVehicleButton.setEnabled(selected && selectedShipper().getVehicleId() != null
+                && !busy && session.isValid());
         addButton.setEnabled(!busy && session.isValid());
         searchButton.setEnabled(!busy && session.isValid());
         refreshButton.setEnabled(!busy && session.isValid());
@@ -202,6 +223,57 @@ public final class ShipperPanel extends JPanel {
                 updated -> loadShippers(updated.getId(), true), false);
     }
 
+    private void chooseVehicle() {
+        Shipper selected = selectedShipper();
+        if (selected == null) return;
+        runTask("Đang tải xe khả dụng...", () -> vehicles.listAvailable(session),
+                available -> {
+                    if (!isShowing()) return;
+                    if (available.isEmpty()) {
+                        JOptionPane.showMessageDialog(this, "Hiện không có xe ACTIVE chưa được gán.",
+                                "Chọn phương tiện", JOptionPane.INFORMATION_MESSAGE);
+                        return;
+                    }
+                    JComboBox<VehicleChoice> choices = new JComboBox<>(
+                            available.stream().map(VehicleChoice::new).toArray(VehicleChoice[]::new));
+                    int answer = JOptionPane.showConfirmDialog(this,
+                            new Object[]{"Chọn xe cho SP" + selected.getId() + ":", choices},
+                            selected.getVehicleId() == null ? "Gán phương tiện" : "Đổi phương tiện",
+                            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+                    if (answer != JOptionPane.OK_OPTION) return;
+                    VehicleChoice choice = (VehicleChoice) choices.getSelectedItem();
+                    if (choice == null) return;
+                    int confirmation = JOptionPane.showConfirmDialog(this,
+                            "Xác nhận " + (selected.getVehicleId() == null ? "gán" : "đổi")
+                                    + " sang XE" + choice.vehicle().getId() + " cho SP" + selected.getId() + "?",
+                            "Xác nhận phương tiện", JOptionPane.YES_NO_OPTION);
+                    if (confirmation != JOptionPane.YES_OPTION) return;
+                    runTask("Đang cập nhật phương tiện...",
+                            () -> service.changeCurrentVehicle(selected.getId(), choice.vehicle().getId(),
+                                    selected.getVehicleId(), session),
+                            updated -> loadShippers(updated.getId(), true), false);
+                }, false);
+    }
+
+    private void unassignVehicle() {
+        Shipper selected = selectedShipper();
+        if (selected == null || selected.getVehicleId() == null) return;
+        int answer = JOptionPane.showConfirmDialog(this,
+                "Bỏ XE" + selected.getVehicleId() + " khỏi SP" + selected.getId() + "?",
+                "Xác nhận bỏ phương tiện", JOptionPane.YES_NO_OPTION);
+        if (answer != JOptionPane.YES_OPTION) return;
+        runTask("Đang bỏ phương tiện...",
+                () -> service.changeCurrentVehicle(selected.getId(), null, selected.getVehicleId(), session),
+                updated -> loadShippers(updated.getId(), true), false);
+    }
+
+    private record VehicleChoice(Vehicle vehicle) {
+        @Override public String toString() {
+            return "XE" + vehicle.getId() + " - " + vehicle.getPlateNumber()
+                    + " (" + vehicle.getType() + ", " + vehicle.getCapacityKg() + " kg)";
+        }
+    }
+
     private void openEditor(Shipper original) {
         ShipperEditor editor = new ShipperEditor(SwingUtilities.getWindowAncestor(this), original);
         editor.setVisible(true);
@@ -229,6 +301,7 @@ public final class ShipperPanel extends JPanel {
                 if (!canUpdateUi()) return;
                 try {
                     T result = get();
+                    statusLabel.setText(" Sẵn sàng");
                     onSuccess.accept(result);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
