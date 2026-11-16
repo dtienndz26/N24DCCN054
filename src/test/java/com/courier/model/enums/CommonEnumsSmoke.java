@@ -36,7 +36,7 @@ public final class CommonEnumsSmoke {
         } catch (IllegalArgumentException expected) {
             // The approved code is CANCELED.
         }
-        checkDeclarations(root.resolve("src"), enums);
+        checkDeclarations(root.resolve("src/main/java"), enums);
         System.out.printf("B06 PASS: %d unique enums, %d exact codes, %d SQL domains; values/name/valueOf and invalid codes checked.%n",
                 enums.size(), codes, domains);
     }

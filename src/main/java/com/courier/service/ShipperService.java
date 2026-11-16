@@ -3,6 +3,9 @@ package com.courier.service;
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
 import com.courier.dao.ShipperDAO;
+import com.courier.dao.VehicleDAO;
+import com.courier.model.Vehicle;
+import com.courier.model.enums.VehicleStatus;
 import com.courier.model.Shipper;
 import com.courier.model.ShipperActiveShipment;
 import com.courier.model.enums.ShipperWorkStatus;
@@ -21,10 +24,12 @@ public final class ShipperService {
     public static final String STALE_DATA = "STALE_DATA";
     public static final String ACTIVE_ASSIGNMENTS = "ACTIVE_ASSIGNMENTS";
     public static final String CAPACITY_TOO_LOW = "CAPACITY_TOO_LOW";
+    public static final String VEHICLE_UNAVAILABLE = "VEHICLE_UNAVAILABLE";
 
     private static final Pattern PHONE = Pattern.compile("(?:0[0-9]{9}|\\+84[0-9]{9})");
     private final ShipperDAO shippers = new ShipperDAO();
     private final AdminDAO admins = new AdminDAO();
+    private final VehicleDAO vehicles = new VehicleDAO();
     private final ConnectionProvider connections;
 
     public ShipperService() {
@@ -111,6 +116,54 @@ public final class ShipperService {
             return shippers.findById(conn, shipperId)
                     .orElseThrow(() -> new SQLException("Updated shipper row is missing.", "HY000"));
         });
+    }
+
+    /** Value snapshot covers the vehicle relation only; profile edits keep their existing C04 contract. */
+    public Shipper changeCurrentVehicle(int shipperId, Integer newVehicleId,
+                                        Integer expectedOldVehicleId, AdminSession session)
+            throws SQLException, ShipperException {
+        requireSession(session);
+        if (shipperId <= 0 || (newVehicleId != null && newVehicleId <= 0)
+                || (expectedOldVehicleId != null && expectedOldVehicleId <= 0))
+            throw error(VALIDATION_ERROR, "vehicleId", "Mã Shipper hoặc phương tiện không hợp lệ.");
+        try {
+            return write(session, conn -> {
+                Shipper current = shippers.lockById(conn, shipperId)
+                        .orElseThrow(() -> error(NOT_FOUND, null, "Không tìm thấy Shipper."));
+                if (!Objects.equals(current.getVehicleId(), expectedOldVehicleId))
+                    throw error(STALE_DATA, "vehicleId", "Phương tiện của Shipper đã thay đổi. Vui lòng tải lại.");
+                // Parent order: shipper, then both vehicle IDs in ascending order, as in D06.
+                java.util.SortedSet<Integer> ids = new java.util.TreeSet<>();
+                if (current.getVehicleId() != null) ids.add(current.getVehicleId());
+                if (newVehicleId != null) ids.add(newVehicleId);
+                Vehicle target = null;
+                for (int id : ids) {
+                    Vehicle locked = vehicles.lockById(conn, id);
+                    if (locked == null) throw error(NOT_FOUND, "vehicleId", "Không tìm thấy phương tiện.");
+                    if (Objects.equals(newVehicleId, id)) target = locked;
+                }
+                if (Objects.equals(newVehicleId, current.getVehicleId())) return current;
+                if (current.getActiveCount() > 0)
+                    throw error(ACTIVE_ASSIGNMENTS, "vehicleId", "Shipper còn phân công ACTIVE, không được đổi hoặc bỏ xe.");
+                if (target != null) {
+                    Integer owner = vehicles.findCurrentShipperId(conn, target.getId());
+                    if (target.getStatus() != VehicleStatus.ACTIVE
+                            || (owner != null && owner != shipperId)
+                            || vehicles.hasActiveAssignments(conn, target.getId()))
+                        throw error(VEHICLE_UNAVAILABLE, "vehicleId", "Xe không hoạt động hoặc đang được sử dụng.");
+                }
+                requireOne(shippers.setCurrentVehicle(conn, shipperId, newVehicleId));
+                return shippers.findById(conn, shipperId)
+                        .orElseThrow(() -> new SQLException("Updated shipper missing", "HY000"));
+            });
+        } catch (SQLException sql) {
+            if (sql.getErrorCode() == 2601 || sql.getErrorCode() == 2627) {
+                ShipperException conflict = error(VEHICLE_UNAVAILABLE, "vehicleId", "Xe đã được gán cho Shipper khác.");
+                conflict.initCause(sql);
+                throw conflict;
+            }
+            throw sql;
+        }
     }
 
     private Shipper lockedCurrent(Connection conn, int shipperId, Shipper expected)
