@@ -71,6 +71,16 @@ public final class ShipmentService {
         }
     }
 
+    /** S03 list display also needs names of services since deactivated. */
+    public List<ServiceType> listAllServices(AdminSession session)
+            throws SQLException, ShipmentException {
+        requireSession(session);
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            return serviceTypes.listAll(conn);
+        }
+    }
+
     /** Preview only. S04 must re-read the rate and recalculate inside its write transaction. */
     public FeeQuote quoteFee(BigDecimal weightKg, int serviceTypeId, AdminSession session)
             throws SQLException, ShipmentException {
