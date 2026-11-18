@@ -27,6 +27,19 @@ public final class ServiceTypeDAO {
         }
     }
 
+    /** Includes inactive services so historical shipments retain their service names. */
+    public List<ServiceType> listAll(Connection conn) throws SQLException {
+        String sql = "SELECT " + COLUMNS + " FROM dbo.service_types ORDER BY service_type_id";
+        List<ServiceType> services = new ArrayList<>();
+        try (PreparedStatement statement = conn.prepareStatement(sql);
+             ResultSet result = statement.executeQuery()) {
+            while (result.next()) services.add(read(result));
+            return List.copyOf(services);
+        } catch (SQLException e) {
+            throw dbError("Cannot read services from SQL Server.", e);
+        }
+    }
+
     /** Includes inactive rows so the caller can distinguish missing from inactive services. */
     public Optional<ServiceType> findById(Connection conn, int serviceTypeId) throws SQLException {
         String sql = "SELECT " + COLUMNS + " FROM dbo.service_types WHERE service_type_id = ?";
