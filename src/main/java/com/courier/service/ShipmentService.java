@@ -2,9 +2,11 @@ package com.courier.service;
 
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
+import com.courier.dao.CustomerDAO;
 import com.courier.dao.ServiceTypeDAO;
 import com.courier.dao.ShipmentDAO;
 import com.courier.factory.ShippingFeeStrategyFactory;
+import com.courier.model.Customer;
 import com.courier.model.ServiceType;
 import com.courier.model.Shipment;
 import com.courier.model.enums.ServiceCode;
@@ -19,18 +21,23 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
-/** Shipment reads and S02 fee previews. Creation remains unavailable until S04 tracking. */
+/** Shipment reads, fee previews and atomic creation with its initial tracking log. */
 public final class ShipmentService {
+    private static final BigDecimal MAX_SQL_MONEY = new BigDecimal("999999999999");
     public static final String VALIDATION_ERROR = "VALIDATION_ERROR";
     public static final String SESSION_INVALID = "SESSION_INVALID";
     public static final String NOT_FOUND = "NOT_FOUND";
     public static final String SERVICE_INACTIVE = "SERVICE_INACTIVE";
     public static final String SERVICE_CONFIG_INVALID = "SERVICE_CONFIG_INVALID";
     public static final String WEIGHT_EXCEEDED = "WEIGHT_EXCEEDED";
+    public static final String PRICE_CHANGED = "PRICE_CHANGED";
+    public static final String OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN";
 
     private final ShipmentDAO shipments = new ShipmentDAO();
     private final ServiceTypeDAO serviceTypes = new ServiceTypeDAO();
     private final AdminDAO admins = new AdminDAO();
+    private final CustomerDAO customers = new CustomerDAO();
+    private final TrackingService tracking = new TrackingService();
     private final ConnectionProvider connections;
 
     public ShipmentService() {
@@ -39,6 +46,103 @@ public final class ShipmentService {
 
     ShipmentService(ConnectionProvider connections) {
         this.connections = Objects.requireNonNull(connections);
+    }
+
+    /** Commits one shipment and its initial log together; the preview is never trusted as the final fee. */
+    public Shipment create(ShipmentCreateCommand input, BigDecimal expectedPreviewFee,
+                           AdminSession session) throws SQLException, ShipmentException {
+        requireSession(session);
+        ShipmentCreateCommand valid = validateCreate(input);
+        if (expectedPreviewFee == null || expectedPreviewFee.signum() <= 0
+                || expectedPreviewFee.stripTrailingZeros().scale() > 0
+                || expectedPreviewFee.compareTo(MAX_SQL_MONEY) > 0) {
+            throw error(VALIDATION_ERROR, "expectedPreviewFee", "Phí dự kiến không hợp lệ. Hãy tính lại phí.");
+        }
+
+        Shipment created = null;
+        boolean commitAttempted = false;
+        boolean committed = false;
+        try (Connection conn = connections.open()) {
+            conn.setAutoCommit(false);
+            try {
+                verifyAdmin(conn, session);
+                Customer customer = customers.lockById(conn, valid.senderCustomerId())
+                        .orElseThrow(() -> error(NOT_FOUND, "senderCustomerId", "Không tìm thấy khách hàng gửi."));
+                if (!customer.isActive()) {
+                    throw error(VALIDATION_ERROR, "senderCustomerId", "Khách hàng gửi đã ngừng hoạt động.");
+                }
+                ServiceType rate = serviceTypes.lockRateById(conn, valid.serviceTypeId())
+                        .orElseThrow(() -> error(NOT_FOUND, "serviceTypeId", "Không tìm thấy dịch vụ."));
+                FeeQuote quote = calculateFee(rate, valid.weightKg());
+                if (quote.totalFee().compareTo(expectedPreviewFee) != 0) {
+                    throw new ShipmentException(PRICE_CHANGED, "expectedPreviewFee",
+                            "Bảng giá đã thay đổi. Vui lòng xác nhận phí mới.", quote, null);
+                }
+                created = shipments.insert(conn, valid.senderCustomerId(), valid.recipientName(),
+                        valid.recipientPhone(), valid.pickupAddress(), valid.deliveryAddress(),
+                        valid.goodsDescription(), valid.weightKg(), valid.serviceTypeId(),
+                        quote.totalFee(), valid.codAmount(), valid.notes());
+                tracking.appendInitialLog(conn, created.shipmentId(), session.getAdminId(), valid.notes());
+                commitAttempted = true;
+                conn.commit();
+                committed = true;
+                return created;
+            } catch (SQLException | ShipmentException | RuntimeException failure) {
+                if (!committed) {
+                    try {
+                        conn.rollback();
+                    } catch (SQLException rollbackFailure) {
+                        failure.addSuppressed(rollbackFailure);
+                        throw new ShipmentException(OUTCOME_UNKNOWN, null,
+                                "Không xác định được kết quả giao dịch. Hãy kiểm tra dữ liệu trước khi thử lại.",
+                                null, failure);
+                    }
+                }
+                if (commitAttempted) {
+                    throw new ShipmentException(OUTCOME_UNKNOWN, null,
+                            "Không xác định được kết quả lưu. Hãy kiểm tra danh sách vận đơn trước khi thử lại.",
+                            null, failure);
+                }
+                throw failure;
+            }
+        } catch (SQLException closeFailure) {
+            // A failed close after a confirmed commit cannot turn a stored shipment into a failed save.
+            if (committed) return created;
+            throw closeFailure;
+        }
+    }
+
+    private static ShipmentCreateCommand validateCreate(ShipmentCreateCommand input)
+            throws ShipmentException {
+        if (input == null) throw error(VALIDATION_ERROR, null, "Thiếu dữ liệu vận đơn.");
+        if (input.senderCustomerId() <= 0) throw error(VALIDATION_ERROR, "senderCustomerId", "Chọn khách hàng gửi.");
+        if (input.serviceTypeId() <= 0) throw error(VALIDATION_ERROR, "serviceTypeId", "Chọn dịch vụ.");
+        String name = required(input.recipientName(), 100, "recipientName");
+        String phone = required(input.recipientPhone(), 20, "recipientPhone");
+        if (!phone.matches("(?:0[0-9]{9}|\\+84[0-9]{9})")) {
+            throw error(VALIDATION_ERROR, "recipientPhone", "Số điện thoại người nhận không hợp lệ.");
+        }
+        String pickup = required(input.pickupAddress(), 255, "pickupAddress");
+        String delivery = required(input.deliveryAddress(), 255, "deliveryAddress");
+        String goods = required(input.goodsDescription(), 255, "goodsDescription");
+        validateWeight(input.weightKg());
+        BigDecimal cod = input.codAmount();
+        if (cod == null || cod.signum() < 0 || cod.stripTrailingZeros().scale() > 0
+                || cod.compareTo(MAX_SQL_MONEY) > 0) {
+            throw error(VALIDATION_ERROR, "codAmount", "COD phải là số nguyên không âm, tối đa 12 chữ số.");
+        }
+        String note = trim(input.notes());
+        if (note.length() > 500) throw error(VALIDATION_ERROR, "notes", "Ghi chú không quá 500 ký tự.");
+        return new ShipmentCreateCommand(input.senderCustomerId(), name, phone, pickup, delivery,
+                goods, input.weightKg(), input.serviceTypeId(), cod, note.isEmpty() ? null : note);
+    }
+
+    private static String required(String value, int max, String field) throws ShipmentException {
+        String clean = trim(value);
+        if (clean.isEmpty() || clean.length() > max) {
+            throw error(VALIDATION_ERROR, field, "Trường bắt buộc không được rỗng hoặc vượt giới hạn ký tự.");
+        }
+        return clean;
     }
 
     /** Null filter lists all; tracking code and ID are exact, recipient is a substring. */
@@ -189,15 +293,22 @@ public final class ShipmentService {
     public static final class ShipmentException extends Exception {
         private final String code;
         private final String field;
+        private final FeeQuote newQuote;
 
         private ShipmentException(String code, String field, String message) {
-            super(message);
+            this(code, field, message, null, null);
+        }
+
+        private ShipmentException(String code, String field, String message, FeeQuote newQuote, Throwable cause) {
+            super(message, cause);
             this.code = code;
             this.field = field;
+            this.newQuote = newQuote;
         }
 
         public String getCode() { return code; }
         public String getField() { return field; }
+        public FeeQuote getNewQuote() { return newQuote; }
     }
 
     @FunctionalInterface

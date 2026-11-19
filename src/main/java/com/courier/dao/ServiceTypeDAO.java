@@ -53,6 +53,20 @@ public final class ServiceTypeDAO {
         }
     }
 
+    /** Holds the rate row while ShipmentService verifies and stores the final fee. */
+    public Optional<ServiceType> lockRateById(Connection conn, int serviceTypeId) throws SQLException {
+        String sql = "SELECT " + COLUMNS
+                + " FROM dbo.service_types WITH (UPDLOCK, HOLDLOCK) WHERE service_type_id = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, serviceTypeId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(read(result)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw dbError("Cannot lock the service rate in SQL Server.", e);
+        }
+    }
+
     private static ServiceType read(ResultSet result) throws SQLException {
         return new ServiceType(result.getInt("service_type_id"),
                 ServiceCode.valueOf(result.getString("service_code")), result.getNString("name"),
