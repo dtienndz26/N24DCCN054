@@ -6,6 +6,7 @@ import com.courier.model.Shipment;
 import com.courier.model.enums.ShipmentStatus;
 import com.courier.service.AdminSession;
 import com.courier.service.CustomerService;
+import com.courier.service.ShipmentCreateCommand;
 import com.courier.service.ShipmentService;
 import com.courier.service.ShipmentService.FeeQuote;
 import com.courier.service.ShipmentService.ShipmentFilter;
@@ -34,8 +35,9 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
-/** S03 shipment list and fee preview. Writes wait for the S04 transaction API. */
+/** Shipment list, fee preview and S04 creation form. */
 public final class ShipmentPanel extends JPanel {
+    private static final BigDecimal MAX_SQL_MONEY = new BigDecimal("999999999999");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ISO_LOCAL_DATE;
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final String[] STATUS_NAMES = {"Tất cả", "Chờ phân công", "Đã phân công",
@@ -172,8 +174,12 @@ public final class ShipmentPanel extends JPanel {
                     "Bộ lọc vận đơn", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        runTask("Đang tải vận đơn...", () -> new PanelData(shipments.search(filter, session),
-                customers.search("", null, session), shipments.listAllServices(session)), this::showData);
+        runTask("Đang tải vận đơn...", () -> readPanelData(filter), this::showData);
+    }
+
+    private PanelData readPanelData(ShipmentFilter filter) throws Exception {
+        return new PanelData(shipments.search(filter, session),
+                customers.search("", null, session), shipments.listAllServices(session));
     }
 
     private static LocalDate parseDate(String text) {
@@ -213,13 +219,10 @@ public final class ShipmentPanel extends JPanel {
         boolean ready = !busy && session.isValid();
         createButton.setEnabled(ready);
         detailButton.setEnabled(ready && selected != null);
-        editButton.setEnabled(ready && selected != null
-                && selected.status() == ShipmentStatus.CHO_PHAN_CONG);
-        cancelButton.setEnabled(ready && selected != null
-                && (selected.status() == ShipmentStatus.CHO_PHAN_CONG
-                    || selected.status() == ShipmentStatus.DA_PHAN_CONG));
-        editButton.setToolTipText("Chỉ đơn chờ phân công được sửa; thao tác lưu chờ S04.");
-        cancelButton.setToolTipText("Chỉ đơn chưa lấy hàng được hủy; thao tác hủy chờ S04.");
+        editButton.setEnabled(false);
+        cancelButton.setEnabled(false);
+        editButton.setToolTipText("Sửa vận đơn chưa được triển khai.");
+        cancelButton.setToolTipText("Hủy vận đơn chưa được triển khai.");
     }
 
     private void setBusy(boolean value) {
@@ -298,7 +301,7 @@ public final class ShipmentPanel extends JPanel {
 
     private void showPendingWrite() {
         JOptionPane.showMessageDialog(this,
-                "Chức năng ghi vận đơn đang chờ S04 để lưu vận đơn và lịch sử trong cùng transaction.",
+                "Chức năng sửa/hủy vận đơn chưa được triển khai.",
                 "Vận đơn", JOptionPane.INFORMATION_MESSAGE);
     }
 
@@ -319,6 +322,8 @@ public final class ShipmentPanel extends JPanel {
     private record PanelData(List<Shipment> shipments, List<Customer> customers,
                              List<ServiceType> services) { }
 
+    private record SaveResult(Shipment created, PanelData refreshed) { }
+
     private final class ShipmentDialog extends JDialog {
         private final Shipment original;
         private final JComboBox<Customer> senderBox = new JComboBox<>();
@@ -333,8 +338,13 @@ public final class ShipmentPanel extends JPanel {
         private final JTextArea notes = new JTextArea(3, 29);
         private final JLabel quoteLabel = new JLabel("Chọn dịch vụ và nhập trọng lượng.");
         private final Timer quoteTimer = new Timer(350, event -> requestQuote());
+        private final JButton validateButton = new JButton("Kiểm tra dữ liệu");
+        private final JButton saveButton = new JButton("Lưu");
+        private final JButton closeButton = new JButton("Đóng");
         private FeeQuote currentQuote;
         private int quoteVersion;
+        private boolean saving;
+        private boolean outcomeUnknown;
 
         ShipmentDialog(Shipment original) {
             super(SwingUtilities.getWindowAncestor(ShipmentPanel.this),
@@ -358,7 +368,7 @@ public final class ShipmentPanel extends JPanel {
             addField(form, row++, "Ghi chú:", new JScrollPane(notes));
             if (original != null) addField(form, row++, "Phí đã lưu:",
                     new JLabel(money(original.shippingFee())));
-            addField(form, row++, "Phí dự kiến:", quoteLabel);
+            addField(form, row++, "Phí vận chuyển dự kiến:", quoteLabel);
             GridBagConstraints filler = new GridBagConstraints();
             filler.gridx = 0; filler.gridy = row; filler.weighty = 1;
             form.add(Box.createVerticalGlue(), filler);
@@ -403,13 +413,17 @@ public final class ShipmentPanel extends JPanel {
                 @Override public void removeUpdate(DocumentEvent e) { scheduleQuote(); }
                 @Override public void changedUpdate(DocumentEvent e) { scheduleQuote(); }
             });
-
-            JButton validateButton = new JButton("Kiểm tra dữ liệu");
-            JButton saveButton = new JButton("Lưu (chờ S04)");
-            saveButton.setEnabled(false);
-            saveButton.setToolTipText("S04 sẽ bổ sung transaction lưu vận đơn và tracking log.");
-            JButton closeButton = new JButton("Đóng");
+            DocumentListener formListener = new DocumentListener() {
+                @Override public void insertUpdate(DocumentEvent e) { updateSaveButton(); }
+                @Override public void removeUpdate(DocumentEvent e) { updateSaveButton(); }
+                @Override public void changedUpdate(DocumentEvent e) { updateSaveButton(); }
+            };
+            for (JTextField field : new JTextField[]{recipientName, recipientPhone, pickup,
+                    delivery, goods, cod}) field.getDocument().addDocumentListener(formListener);
+            notes.getDocument().addDocumentListener(formListener);
+            senderBox.addActionListener(event -> updateSaveButton());
             validateButton.addActionListener(event -> validateForm());
+            saveButton.addActionListener(event -> save());
             closeButton.addActionListener(event -> dispose());
             JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT));
             footer.add(validateButton); footer.add(saveButton); footer.add(closeButton);
@@ -418,6 +432,7 @@ public final class ShipmentPanel extends JPanel {
             setSize(650, 480);
             setLocationRelativeTo(ShipmentPanel.this);
             if (original != null) scheduleQuote();
+            updateSaveButton();
         }
 
         private void addField(JPanel form, int row, String label, JComponent component) {
@@ -433,6 +448,7 @@ public final class ShipmentPanel extends JPanel {
             currentQuote = null;
             quoteVersion++;
             quoteLabel.setText("Đang kiểm tra...");
+            updateSaveButton();
             quoteTimer.restart();
         }
 
@@ -472,6 +488,7 @@ public final class ShipmentPanel extends JPanel {
                     } else {
                         quoteLabel.setText("Không thể đọc bảng giá. Thử lại sau.");
                     }
+                    updateSaveButton();
                 }
             }.execute();
         }
@@ -479,7 +496,7 @@ public final class ShipmentPanel extends JPanel {
         private void validateForm() {
             String error = validationError();
             JOptionPane.showMessageDialog(this, error == null
-                            ? "Dữ liệu hợp lệ. Chức năng lưu đang chờ S04."
+                            ? "Dữ liệu hợp lệ và đã có phí dự kiến."
                             : error,
                     "Kiểm tra vận đơn", error == null
                             ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
@@ -496,11 +513,121 @@ public final class ShipmentPanel extends JPanel {
             try {
                 BigDecimal amount = new BigDecimal(cod.getText().trim());
                 if (amount.signum() < 0 || amount.stripTrailingZeros().scale() > 0
-                        || amount.precision() > 12) return "Tiền COD phải là số nguyên không âm, tối đa 12 chữ số.";
+                        || amount.compareTo(MAX_SQL_MONEY) > 0)
+                    return "Tiền COD phải là số nguyên không âm, tối đa 12 chữ số.";
             } catch (NumberFormatException e) { return "Tiền COD không hợp lệ."; }
             if (serviceBox.getSelectedItem() == null) return "Chọn dịch vụ đang hoạt động.";
             if (currentQuote == null) return "Chưa có phí hợp lệ. Kiểm tra trọng lượng, dịch vụ hoặc đợi tính phí.";
+            ServiceType selected = (ServiceType) serviceBox.getSelectedItem();
+            if (currentQuote.serviceTypeId() != selected.serviceTypeId()
+                    || currentQuote.weightKg().compareTo(new BigDecimal(weight.getText().trim())) != 0)
+                return "Phí dự kiến không khớp dữ liệu hiện tại. Hãy tính lại phí.";
             return null;
+        }
+
+        private void updateSaveButton() {
+            saveButton.setEnabled(original == null && !saving && !outcomeUnknown
+                    && validationError() == null);
+        }
+
+        private void setSaving(boolean value) {
+            saving = value;
+            if (value) quoteTimer.stop();
+            for (JComponent component : new JComponent[]{senderBox, recipientName, recipientPhone,
+                    pickup, delivery, goods, weight, serviceBox, cod, notes, validateButton, closeButton}) {
+                component.setEnabled(!value);
+            }
+            setDefaultCloseOperation(value ? DO_NOTHING_ON_CLOSE : DISPOSE_ON_CLOSE);
+            updateSaveButton();
+        }
+
+        private void save() {
+            if (saving || outcomeUnknown || original != null || !canUpdateUi()) return;
+            String invalid = validationError();
+            if (invalid != null) {
+                JOptionPane.showMessageDialog(this, invalid, "Tạo vận đơn", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            Customer sender = (Customer) senderBox.getSelectedItem();
+            ServiceType service = (ServiceType) serviceBox.getSelectedItem();
+            ShipmentCreateCommand command = new ShipmentCreateCommand(sender.getCustomerId(),
+                    recipientName.getText(), recipientPhone.getText(), pickup.getText(),
+                    delivery.getText(), goods.getText(), new BigDecimal(weight.getText().trim()),
+                    service.serviceTypeId(), new BigDecimal(cod.getText().trim()), notes.getText());
+            submit(command, currentQuote.totalFee());
+        }
+
+        private void submit(ShipmentCreateCommand command, BigDecimal expectedFee) {
+            setSaving(true);
+            quoteLabel.setText("Đang lưu vận đơn...");
+            new SwingWorker<SaveResult, Void>() {
+                @Override protected SaveResult doInBackground() throws Exception {
+                    Shipment created = shipments.create(command, expectedFee, session);
+                    try {
+                        return new SaveResult(created, readPanelData(
+                                new ShipmentFilter(null, null, null, null, null, null)));
+                    } catch (Exception refreshFailure) {
+                        return new SaveResult(created, null);
+                    }
+                }
+
+                @Override protected void done() {
+                    SaveResult result = null;
+                    Throwable failure = null;
+                    try { result = get(); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); failure = e; }
+                    catch (ExecutionException e) { failure = e.getCause(); }
+                    catch (CancellationException e) { failure = e; }
+                    if (!isDisplayable() || !canUpdateUi()) return;
+                    if (failure instanceof ShipmentService.ShipmentException error
+                            && ShipmentService.PRICE_CHANGED.equals(error.getCode())
+                            && error.getNewQuote() != null) {
+                        FeeQuote quote = error.getNewQuote();
+                        currentQuote = quote;
+                        quoteLabel.setText(money(quote.totalFee()));
+                        int choice = JOptionPane.showConfirmDialog(ShipmentDialog.this,
+                                "Phí đã thay đổi thành " + money(quote.totalFee())
+                                        + ". Bạn có muốn lưu với phí mới?",
+                                "Xác nhận phí mới", JOptionPane.YES_NO_OPTION);
+                        if (choice == JOptionPane.YES_OPTION && session.isValid()) {
+                            setSaving(false);
+                            submit(command, quote.totalFee());
+                        } else setSaving(false);
+                        return;
+                    }
+                    if (failure != null) {
+                        if (failure instanceof ShipmentService.ShipmentException error
+                                && ShipmentService.OUTCOME_UNKNOWN.equals(error.getCode())) {
+                            outcomeUnknown = true;
+                        }
+                        setSaving(false);
+                        quoteLabel.setText(outcomeUnknown ? "Kết quả lưu chưa xác định."
+                                : "Chưa lưu vận đơn.");
+                        String message = failure instanceof ShipmentService.ShipmentException business
+                                ? business.getMessage()
+                                : "Không thể lưu vận đơn. Giao dịch đã được hoàn tác nếu chưa commit.";
+                        JOptionPane.showMessageDialog(ShipmentDialog.this, message,
+                                "Tạo vận đơn", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
+                    dispose();
+                    if (result.refreshed() != null) {
+                        codeField.setText(""); recipientField.setText("");
+                        fromField.setText(""); toField.setText(""); statusFilter.setSelectedIndex(0);
+                        showData(result.refreshed());
+                        JOptionPane.showMessageDialog(ShipmentPanel.this,
+                                "Đã lưu vận đơn " + result.created().trackingCode() + ".",
+                                "Tạo vận đơn", JOptionPane.INFORMATION_MESSAGE);
+                    } else {
+                        progressLabel.setText(" Đã lưu " + result.created().trackingCode()
+                                + "; chưa tải lại danh sách");
+                        JOptionPane.showMessageDialog(ShipmentPanel.this,
+                                "Đã lưu vận đơn " + result.created().trackingCode()
+                                        + ", nhưng chưa tải lại danh sách. Hãy bấm Làm mới; không Lưu lần nữa.",
+                                "Tạo vận đơn", JOptionPane.WARNING_MESSAGE);
+                    }
+                }
+            }.execute();
         }
 
         private boolean required(JTextField field, int maxLength) {
