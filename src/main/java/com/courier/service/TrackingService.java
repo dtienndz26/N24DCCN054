@@ -35,4 +35,17 @@ public final class TrackingService {
         }
         trackingLogs.insertTransition(conn, shipmentId, oldStatus, ShipmentStatus.DA_HUY, adminId, reason);
     }
+
+    /** Internal T01/T02 event; DispatchService validates the shipment and owns the transaction. */
+    public void appendDispatchLog(Connection conn, int shipmentId, ShipmentStatus oldStatus,
+                                  ShipmentStatus newStatus, int adminId, String note) throws SQLException {
+        boolean assigning = oldStatus == ShipmentStatus.CHO_PHAN_CONG
+                && newStatus == ShipmentStatus.DA_PHAN_CONG;
+        boolean unassigning = oldStatus == ShipmentStatus.DA_PHAN_CONG
+                && newStatus == ShipmentStatus.CHO_PHAN_CONG;
+        if (!assigning && !unassigning) {
+            throw new SQLException("Invalid dispatch transition.", "HY000");
+        }
+        trackingLogs.insertTransition(conn, shipmentId, oldStatus, newStatus, adminId, note);
+    }
 }

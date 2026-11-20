@@ -89,6 +89,27 @@ public final class ShipperDAO {
         return readById(conn, shipperId, true);
     }
 
+    /** Dispatch locks only the parent row here; it counts ACTIVE assignments after all parent locks. */
+    public Optional<Shipper> lockDispatchProfileById(Connection conn, int shipperId) throws SQLException {
+        String sql = """
+                SELECT shipper_id, name, phone, service_area, work_status,
+                       max_active_shipments, vehicle_id
+                FROM dbo.shippers WITH (UPDLOCK, HOLDLOCK) WHERE shipper_id = ?
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipperId);
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) return Optional.empty();
+                return Optional.of(new Shipper(rs.getInt("shipper_id"), rs.getNString("name"),
+                        rs.getString("phone"), rs.getNString("service_area"),
+                        ShipperWorkStatus.valueOf(rs.getString("work_status")),
+                        rs.getInt("max_active_shipments"), nullableInt(rs, "vehicle_id"), 0));
+            }
+        } catch (SQLException e) {
+            throw dbError("Không thể khóa hồ sơ shipper cho điều phối.", e);
+        }
+    }
+
     /** Locks only the shipper row, without reading assignments before their turn in the lock order. */
     public Optional<Integer> lockVehicleIdById(Connection conn, int shipperId) throws SQLException {
         String sql = "SELECT vehicle_id FROM dbo.shippers WITH (UPDLOCK, HOLDLOCK) WHERE shipper_id = ?";
