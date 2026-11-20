@@ -3,6 +3,7 @@ package com.courier.service;
 import com.courier.config.ConnectionFactory;
 import com.courier.model.ShipmentDetail;
 import com.courier.model.ShipmentDetail.AssignmentRow;
+import com.courier.model.enums.ShipmentStatus;
 import com.courier.model.enums.TransactionType;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -33,8 +34,22 @@ public final class ShipmentDetailJdbcSmoke {
 
         ShipmentDetail vd44 = service.getDetail(44, session).orElseThrow();
         check("VD44".equals(vd44.shipment().trackingCode()), "VD44 lookup");
-        check(vd44.tracking().size() == 1 && vd44.tracking().getFirst().oldStatus() == null,
-                "VD44 initial log");
+        var timeline = vd44.tracking();
+        check(!timeline.isEmpty() && timeline.stream().filter(row -> row.oldStatus() == null).count() == 1
+                && timeline.getFirst().oldStatus() == null
+                && timeline.getFirst().newStatus() == ShipmentStatus.CHO_PHAN_CONG,
+                "VD44 has exactly one initial log");
+        for (int i = 1; i < timeline.size(); i++) {
+            var previous = timeline.get(i - 1);
+            var current = timeline.get(i);
+            check(current.oldStatus() == previous.newStatus()
+                    && (current.changedAt().isAfter(previous.changedAt())
+                        || (current.changedAt().equals(previous.changedAt())
+                            && current.trackingId() > previous.trackingId())),
+                    "VD44 tracking order and transition " + i);
+        }
+        check(timeline.getLast().newStatus() == vd44.shipment().status(),
+                "VD44 final tracking status matches shipment");
         check(vd44.payments().isEmpty() && vd44.paymentSummary().codCollected().signum() == 0,
                 "VD44 has no payment");
         check(vd44.assignments().isEmpty(), "VD44 has no assignment");
