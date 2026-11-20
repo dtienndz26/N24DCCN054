@@ -71,6 +71,59 @@ public final class ShipmentDAO {
         }
     }
 
+    public Optional<Shipment> lockById(Connection conn, int shipmentId) throws SQLException {
+        String sql = "SELECT " + COLUMNS + " FROM dbo.shipments WITH (UPDLOCK, HOLDLOCK) WHERE shipment_id = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(read(result)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw dbError("Cannot lock the shipment in SQL Server.", e);
+        }
+    }
+
+    public int updateEditableFields(Connection conn, Shipment updated) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Shipment update requires a transaction.", "25000");
+        String sql = """
+                UPDATE dbo.shipments SET recipient_name = ?, recipient_phone = ?, pickup_address = ?,
+                    delivery_address = ?, goods_description = ?, weight_kg = ?, service_type_id = ?,
+                    shipping_fee = ?, cod_amount = ?, notes = ?
+                WHERE shipment_id = ? AND status = 'CHO_PHAN_CONG'
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setNString(1, updated.recipientName());
+            statement.setString(2, updated.recipientPhone());
+            statement.setNString(3, updated.pickupAddress());
+            statement.setNString(4, updated.deliveryAddress());
+            statement.setNString(5, updated.goodsDescription());
+            statement.setBigDecimal(6, updated.weightKg());
+            statement.setInt(7, updated.serviceTypeId());
+            statement.setBigDecimal(8, updated.shippingFee());
+            statement.setBigDecimal(9, updated.codAmount());
+            if (updated.notes() == null) statement.setNull(10, Types.NVARCHAR);
+            else statement.setNString(10, updated.notes());
+            statement.setInt(11, updated.shipmentId());
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("Cannot update the shipment in SQL Server.", e);
+        }
+    }
+
+    public int updateStatusIfExpected(Connection conn, int shipmentId, ShipmentStatus expected,
+                                      ShipmentStatus next) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Shipment status update requires a transaction.", "25000");
+        String sql = "UPDATE dbo.shipments SET status = ? WHERE shipment_id = ? AND status = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setString(1, next.name());
+            statement.setInt(2, shipmentId);
+            statement.setString(3, expected.name());
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("Cannot update shipment status in SQL Server.", e);
+        }
+    }
+
     /**
      * S04 will call this inside its transaction, then add the initial tracking log before commit.
      * This DAO deliberately does not expose a standalone create operation through ShipmentService.

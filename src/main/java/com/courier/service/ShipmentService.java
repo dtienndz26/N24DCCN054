@@ -3,12 +3,15 @@ package com.courier.service;
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
 import com.courier.dao.AssignmentDAO;
+import com.courier.dao.AssignmentDAO.ActiveAssignment;
 import com.courier.dao.AssignmentDAO.AssignmentHistoryRow;
 import com.courier.dao.CustomerDAO;
 import com.courier.dao.PaymentDAO;
 import com.courier.dao.ServiceTypeDAO;
 import com.courier.dao.ShipmentDAO;
+import com.courier.dao.ShipperDAO;
 import com.courier.dao.TrackingLogDAO;
+import com.courier.dao.VehicleDAO;
 import com.courier.factory.ShippingFeeStrategyFactory;
 import com.courier.model.Customer;
 import com.courier.model.ServiceType;
@@ -41,6 +44,8 @@ public final class ShipmentService {
     public static final String WEIGHT_EXCEEDED = "WEIGHT_EXCEEDED";
     public static final String PRICE_CHANGED = "PRICE_CHANGED";
     public static final String OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN";
+    public static final String STALE_DATA = "STALE_DATA";
+    public static final String INVALID_TRANSITION = "INVALID_TRANSITION";
 
     private final ShipmentDAO shipments = new ShipmentDAO();
     private final ServiceTypeDAO serviceTypes = new ServiceTypeDAO();
@@ -49,6 +54,8 @@ public final class ShipmentService {
     private final TrackingService tracking = new TrackingService();
     private final TrackingLogDAO trackingLogs = new TrackingLogDAO();
     private final AssignmentDAO assignments = new AssignmentDAO();
+    private final ShipperDAO shippers = new ShipperDAO();
+    private final VehicleDAO vehicles = new VehicleDAO();
     private final PaymentDAO payments = new PaymentDAO();
     private final ConnectionProvider connections;
 
@@ -199,6 +206,164 @@ public final class ShipmentService {
                     assignmentHistory, trackingLogs.findByShipmentId(conn, shipmentId), history,
                     paymentSummary(shipment, history)));
         }
+    }
+
+    /** Updates only editable fields; the original row is the snapshot shown in the form. */
+    public Shipment update(int shipmentId, ShipmentUpdateCommand input, Shipment expectedOriginal,
+                           BigDecimal expectedPreviewFee, AdminSession session)
+            throws SQLException, ShipmentException {
+        requireSession(session);
+        if (expectedOriginal == null || input == null || shipmentId <= 0
+                || expectedOriginal.shipmentId() != shipmentId) {
+            throw error(VALIDATION_ERROR, null, "Thiếu dữ liệu gốc của vận đơn.");
+        }
+        if (expectedOriginal.status() != ShipmentStatus.CHO_PHAN_CONG) {
+            throw error(INVALID_TRANSITION, null, "Chỉ sửa vận đơn đang chờ phân công.");
+        }
+        ShipmentCreateCommand valid = validateCreate(new ShipmentCreateCommand(
+                expectedOriginal.senderCustomerId(), input.recipientName(), input.recipientPhone(),
+                input.pickupAddress(), input.deliveryAddress(), input.goodsDescription(),
+                input.weightKg(), input.serviceTypeId(), input.codAmount(), input.notes()));
+        boolean reprice = expectedOriginal.serviceTypeId() != valid.serviceTypeId()
+                || expectedOriginal.weightKg().compareTo(valid.weightKg()) != 0;
+        if (reprice && (expectedPreviewFee == null || expectedPreviewFee.signum() <= 0
+                || expectedPreviewFee.stripTrailingZeros().scale() > 0
+                || expectedPreviewFee.compareTo(MAX_SQL_MONEY) > 0)) {
+            throw error(VALIDATION_ERROR, "expectedPreviewFee", "Phí dự kiến không hợp lệ.");
+        }
+        return write(conn -> {
+            verifyAdmin(conn, session);
+            ServiceType rate = reprice ? serviceTypes.lockRateById(conn, valid.serviceTypeId())
+                    .orElseThrow(() -> error(NOT_FOUND, "serviceTypeId", "Không tìm thấy dịch vụ.")) : null;
+            Shipment current = shipments.lockById(conn, shipmentId)
+                    .orElseThrow(() -> error(NOT_FOUND, null, "Không tìm thấy vận đơn."));
+            if (!current.equals(expectedOriginal)) throw error(STALE_DATA, null, "Vận đơn đã thay đổi. Hãy tải lại.");
+            if (current.status() != ShipmentStatus.CHO_PHAN_CONG
+                    || assignments.findActiveByShipmentId(conn, shipmentId).isPresent()) {
+                throw error(INVALID_TRANSITION, null, "Vận đơn đã được phân công hoặc không còn được sửa.");
+            }
+            BigDecimal fee = current.shippingFee();
+            if (reprice) {
+                FeeQuote quote = calculateFee(rate, valid.weightKg());
+                if (quote.totalFee().compareTo(expectedPreviewFee) != 0) {
+                    throw new ShipmentException(PRICE_CHANGED, "expectedPreviewFee",
+                            "Bảng giá đã thay đổi. Vui lòng xác nhận phí mới.", quote, null);
+                }
+                fee = quote.totalFee();
+            }
+            Shipment updated = new Shipment(current.shipmentId(), current.trackingCode(),
+                    current.senderCustomerId(), valid.recipientName(), valid.recipientPhone(),
+                    valid.pickupAddress(), valid.deliveryAddress(), valid.goodsDescription(),
+                    valid.weightKg(), valid.serviceTypeId(), fee, valid.codAmount(),
+                    current.status(), valid.notes(), current.createdAt());
+            if (shipments.updateEditableFields(conn, updated) != 1) {
+                throw error(STALE_DATA, null, "Vận đơn đã thay đổi. Hãy tải lại.");
+            }
+            return updated;
+        });
+    }
+
+    /** Cancels a waiting or assigned shipment without deleting its history. */
+    public Shipment cancel(CancelCommand input, AdminSession session) throws SQLException, ShipmentException {
+        requireSession(session);
+        if (input == null || input.shipmentId() <= 0 || input.expectedLastTrackingId() <= 0) {
+            throw error(VALIDATION_ERROR, null, "Thiếu dữ liệu xác nhận hủy.");
+        }
+        if (input.expectedStatus() != ShipmentStatus.CHO_PHAN_CONG
+                && input.expectedStatus() != ShipmentStatus.DA_PHAN_CONG) {
+            throw error(INVALID_TRANSITION, null, "Trạng thái vận đơn không cho phép hủy.");
+        }
+        String reason = trim(input.reason());
+        if (reason.isEmpty() || reason.length() > 500) {
+            throw error(VALIDATION_ERROR, "reason", "Nhập lý do hủy không quá 500 ký tự.");
+        }
+        ActiveAssignment discovered = null;
+        if (input.expectedStatus() == ShipmentStatus.DA_PHAN_CONG) {
+            try (Connection conn = connections.open()) {
+                verifyAdmin(conn, session);
+                discovered = assignments.findActiveByShipmentId(conn, input.shipmentId())
+                        .orElseThrow(() -> error(STALE_DATA, null, "Phân công đã thay đổi. Hãy tải lại."));
+            }
+            if (!Objects.equals(input.expectedAssignmentId(), discovered.assignmentId())) {
+                throw error(STALE_DATA, null, "Phân công đã thay đổi. Hãy tải lại.");
+            }
+        } else if (input.expectedAssignmentId() != null) {
+            throw error(STALE_DATA, null, "Phân công đã thay đổi. Hãy tải lại.");
+        }
+        ActiveAssignment expected = discovered;
+        return write(conn -> {
+            verifyAdmin(conn, session);
+            if (expected != null) {
+                Integer currentVehicleId = shippers.lockVehicleIdById(conn, expected.shipperId())
+                        .orElseThrow(() -> error(STALE_DATA, null, "Shipper đã thay đổi. Hãy tải lại."));
+                if (!Objects.equals(currentVehicleId, expected.vehicleId())
+                        || vehicles.lockById(conn, expected.vehicleId()) == null) {
+                    throw error(STALE_DATA, null, "Phương tiện đã thay đổi. Hãy tải lại.");
+                }
+            }
+            Shipment current = shipments.lockById(conn, input.shipmentId())
+                    .orElseThrow(() -> error(NOT_FOUND, null, "Không tìm thấy vận đơn."));
+            if (current.status() != input.expectedStatus()) {
+                throw error(STALE_DATA, null, "Trạng thái vận đơn đã thay đổi. Hãy tải lại.");
+            }
+            ActiveAssignment active = assignments.lockActiveByShipmentId(conn, input.shipmentId()).orElse(null);
+            if (expected == null ? active != null : !expected.equals(active)) {
+                throw error(STALE_DATA, null, "Phân công đã thay đổi. Hãy tải lại.");
+            }
+            if (trackingLogs.latestId(conn, input.shipmentId()) != input.expectedLastTrackingId()) {
+                throw error(STALE_DATA, null, "Lịch sử vận đơn đã thay đổi. Hãy tải lại.");
+            }
+            if (active != null && assignments.closeCanceled(conn, active.assignmentId()) != 1) {
+                throw error(STALE_DATA, null, "Phân công đã thay đổi. Hãy tải lại.");
+            }
+            if (shipments.updateStatusIfExpected(conn, input.shipmentId(), current.status(),
+                    ShipmentStatus.DA_HUY) != 1) {
+                throw error(STALE_DATA, null, "Trạng thái vận đơn đã thay đổi. Hãy tải lại.");
+            }
+            tracking.appendCancellationLog(conn, input.shipmentId(), current.status(),
+                    session.getAdminId(), reason);
+            return new Shipment(current.shipmentId(), current.trackingCode(), current.senderCustomerId(),
+                    current.recipientName(), current.recipientPhone(), current.pickupAddress(),
+                    current.deliveryAddress(), current.goodsDescription(), current.weightKg(),
+                    current.serviceTypeId(), current.shippingFee(), current.codAmount(),
+                    ShipmentStatus.DA_HUY, current.notes(), current.createdAt());
+        });
+    }
+
+    private Shipment write(WriteAction action) throws SQLException, ShipmentException {
+        Shipment saved = null;
+        boolean commitAttempted = false;
+        boolean committed = false;
+        try (Connection conn = connections.open()) {
+            conn.setAutoCommit(false);
+            try {
+                saved = action.apply(conn);
+                commitAttempted = true;
+                conn.commit();
+                committed = true;
+                return saved;
+            } catch (SQLException | ShipmentException | RuntimeException failure) {
+                try { conn.rollback(); }
+                catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                    throw new ShipmentException(OUTCOME_UNKNOWN, null,
+                            "Không xác định được kết quả giao dịch. Hãy kiểm tra dữ liệu trước khi thử lại.",
+                            null, failure);
+                }
+                if (commitAttempted) throw new ShipmentException(OUTCOME_UNKNOWN, null,
+                        "Không xác định được kết quả lưu. Hãy kiểm tra dữ liệu trước khi thử lại.",
+                        null, failure);
+                throw failure;
+            }
+        } catch (SQLException closeFailure) {
+            if (committed) return saved;
+            throw closeFailure;
+        }
+    }
+
+    @FunctionalInterface
+    private interface WriteAction {
+        Shipment apply(Connection conn) throws SQLException, ShipmentException;
     }
 
     static List<AssignmentRow> assignmentRows(List<AssignmentHistoryRow> history) {

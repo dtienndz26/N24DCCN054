@@ -13,6 +13,33 @@ import java.util.Objects;
 
 /** SQL writes for tracking history; the caller owns the connection and transaction. */
 public final class TrackingLogDAO {
+    public int latestId(Connection conn, int shipmentId) throws SQLException {
+        String sql = "SELECT TOP (1) tracking_id FROM dbo.tracking_logs WHERE shipment_id = ? "
+                + "ORDER BY changed_at DESC, tracking_id DESC";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getInt(1) : 0;
+            }
+        }
+    }
+
+    public void insertTransition(Connection conn, int shipmentId, ShipmentStatus oldStatus,
+                                 ShipmentStatus newStatus, int adminId, String note) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Tracking transition requires a transaction.", "25000");
+        String sql = """
+                INSERT INTO dbo.tracking_logs (shipment_id, old_status, new_status, note, admin_id)
+                VALUES (?, ?, ?, ?, ?)
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setString(2, oldStatus.name());
+            statement.setString(3, newStatus.name());
+            statement.setNString(4, note);
+            statement.setInt(5, adminId);
+            if (statement.executeUpdate() != 1) throw new SQLException("Tracking transition was not inserted.", "HY000");
+        }
+    }
     /** All events, including the initial NULL old status. */
     public List<TrackingRow> findByShipmentId(Connection conn, int shipmentId) throws SQLException {
         String sql = """

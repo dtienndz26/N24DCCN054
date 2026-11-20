@@ -89,6 +89,19 @@ public final class ShipperDAO {
         return readById(conn, shipperId, true);
     }
 
+    /** Locks only the shipper row, without reading assignments before their turn in the lock order. */
+    public Optional<Integer> lockVehicleIdById(Connection conn, int shipperId) throws SQLException {
+        String sql = "SELECT vehicle_id FROM dbo.shippers WITH (UPDLOCK, HOLDLOCK) WHERE shipper_id = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipperId);
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) return Optional.empty();
+                int vehicleId = rs.getInt(1);
+                return rs.wasNull() ? Optional.empty() : Optional.of(vehicleId);
+            }
+        }
+    }
+
     private Optional<Shipper> readById(Connection conn, int shipperId, boolean lock)
             throws SQLException {
         String sql = """
