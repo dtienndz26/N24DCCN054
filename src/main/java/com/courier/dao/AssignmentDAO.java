@@ -7,12 +7,52 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * S05.2: Đọc lịch sử phân công của vận đơn.
  * Caller owns the Connection — không tự commit/rollback/close.
  */
 public final class AssignmentDAO {
+
+    public record ActiveAssignment(int assignmentId, int shipperId, int vehicleId) { }
+
+    public Optional<ActiveAssignment> findActiveByShipmentId(Connection conn, int shipmentId)
+            throws SQLException {
+        return active(conn, shipmentId, false);
+    }
+
+    public Optional<ActiveAssignment> lockActiveByShipmentId(Connection conn, int shipmentId)
+            throws SQLException {
+        return active(conn, shipmentId, true);
+    }
+
+    private Optional<ActiveAssignment> active(Connection conn, int shipmentId, boolean lock)
+            throws SQLException {
+        String sql = "SELECT assignment_id, shipper_id, vehicle_id FROM dbo.assignments "
+                + (lock ? "WITH (UPDLOCK, HOLDLOCK) " : "")
+                + "WHERE shipment_id = ? AND status = 'ACTIVE'";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, shipmentId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(new ActiveAssignment(rs.getInt(1), rs.getInt(2), rs.getInt(3)))
+                        : Optional.empty();
+            }
+        }
+    }
+
+    public int closeCanceled(Connection conn, int assignmentId) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Assignment close requires a transaction.", "25000");
+        String sql = """
+                UPDATE dbo.assignments SET status = 'CLOSED', end_reason = 'CANCELED',
+                    ended_at = SYSDATETIME()
+                WHERE assignment_id = ? AND status = 'ACTIVE'
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, assignmentId);
+            return ps.executeUpdate();
+        }
+    }
 
     private static final String HISTORY_SQL = """
             SELECT
