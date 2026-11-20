@@ -227,13 +227,18 @@ public final class ShipmentPanel extends JPanel {
     private void updateButtons() {
         Shipment selected = selectedShipment();
         boolean ready = !busy && session.isValid();
-        createButton.setEnabled(ready);
+        createButton.setEnabled(ready && !outcomeUnknownWrite);
         detailButton.setEnabled(ready && selected != null);
         editButton.setEnabled(ready && !outcomeUnknownWrite && selected != null
                 && selected.status() == ShipmentStatus.CHO_PHAN_CONG);
         cancelButton.setEnabled(ready && !outcomeUnknownWrite && selected != null
                 && (selected.status() == ShipmentStatus.CHO_PHAN_CONG
                     || selected.status() == ShipmentStatus.DA_PHAN_CONG));
+    }
+
+    private void markOutcomeUnknown() {
+        outcomeUnknownWrite = true;
+        updateButtons();
     }
 
     private void setBusy(boolean value) {
@@ -283,13 +288,13 @@ public final class ShipmentPanel extends JPanel {
     }
 
     private void openEditor(Shipment original) {
-        if (busy || !canUpdateUi()) return;
+        if (busy || outcomeUnknownWrite || !canUpdateUi()) return;
         new ShipmentDialog(original).setVisible(true);
     }
 
     private void startCancel() {
         Shipment selected = selectedShipment();
-        if (selected == null || busy) return;
+        if (selected == null || busy || outcomeUnknownWrite) return;
         runTask("Đang đọc vận đơn...", () -> shipments.getDetail(selected.shipmentId(), session), found -> {
             if (found.isEmpty()) {
                 JOptionPane.showMessageDialog(this, "Không tìm thấy vận đơn. Hãy làm mới.");
@@ -323,7 +328,7 @@ public final class ShipmentPanel extends JPanel {
     }
 
     private void submitCancel(CancelCommand command) {
-        if (busy || !canUpdateUi()) return;
+        if (busy || outcomeUnknownWrite || !canUpdateUi()) return;
         setBusy(true);
         progressLabel.setText(" Đang hủy vận đơn...");
         new SwingWorker<SaveResult, Void>() {
@@ -342,7 +347,7 @@ public final class ShipmentPanel extends JPanel {
                 busy = false;
                 if (!canUpdateUi()) return;
                 if (failure instanceof ShipmentService.ShipmentException error
-                        && ShipmentService.OUTCOME_UNKNOWN.equals(error.getCode())) outcomeUnknownWrite = true;
+                        && ShipmentService.OUTCOME_UNKNOWN.equals(error.getCode())) markOutcomeUnknown();
                 setBusy(false);
                 if (failure != null) {
                     progressLabel.setText(outcomeUnknownWrite ? " Kết quả hủy chưa xác định; hãy Làm mới"
@@ -751,7 +756,10 @@ public final class ShipmentPanel extends JPanel {
                     }
                     if (failure != null) {
                         if (failure instanceof ShipmentService.ShipmentException error
-                                && ShipmentService.OUTCOME_UNKNOWN.equals(error.getCode())) outcomeUnknown = true;
+                                && ShipmentService.OUTCOME_UNKNOWN.equals(error.getCode())) {
+                            outcomeUnknown = true;
+                            markOutcomeUnknown();
+                        }
                         setSaving(false);
                         quoteLabel.setText(outcomeUnknown ? "Kết quả lưu chưa xác định."
                                 : "Chưa lưu thay đổi.");
