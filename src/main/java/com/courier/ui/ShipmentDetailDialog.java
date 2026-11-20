@@ -2,6 +2,7 @@ package com.courier.ui;
 
 import com.courier.model.Shipment;
 import com.courier.model.ShipmentDetail;
+import com.courier.model.ShipmentDetail.AssignmentRow;
 import com.courier.model.ShipmentDetail.PaymentRow;
 import com.courier.model.ShipmentDetail.PaymentSummary;
 import com.courier.model.ShipmentDetail.TrackingRow;
@@ -30,7 +31,7 @@ import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import javax.swing.table.DefaultTableModel;
 
-/** Four read-only S05 tabs; assignment data is integrated after TV3's handover. */
+/** Four read-only S05 tabs. */
 public final class ShipmentDetailDialog extends JDialog {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private final ShipmentService service;
@@ -40,10 +41,10 @@ public final class ShipmentDetailDialog extends JDialog {
     private final JButton refreshButton = new JButton("Làm mới");
     private final JTextArea info = new JTextArea();
     private final JTextArea totals = new JTextArea(7, 38);
-    private final JLabel assignmentState = new JLabel("Chờ tích hợp dữ liệu phân công");
+    private final JLabel assignmentState = new JLabel(" ");
     private final JLabel trackingState = new JLabel(" ");
     private final JLabel paymentState = new JLabel(" ");
-    private final DefaultTableModel assignmentModel = model("Shipper", "Phương tiện", "Phân công",
+    private final DefaultTableModel assignmentModel = model("ID", "Shipper", "Phương tiện", "Phân công",
             "Kết thúc", "Trạng thái", "Lý do kết thúc");
     private final DefaultTableModel trackingModel = model("Thời điểm", "Trạng thái cũ",
             "Trạng thái mới", "Ghi chú", "Admin");
@@ -62,7 +63,13 @@ public final class ShipmentDetailDialog extends JDialog {
         info.setEditable(false);
         info.setMargin(new java.awt.Insets(10, 10, 10, 10));
         tabs.addTab("Thông tin", new JScrollPane(info));
-        tabs.addTab("Phân công", tableTab(new JTable(assignmentModel), assignmentState));
+        JTable assignmentTable = new JTable(assignmentModel);
+        assignmentTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        int[] widths = {50, 190, 160, 130, 130, 100, 120};
+        for (int i = 0; i < widths.length; i++) {
+            assignmentTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        tabs.addTab("Phân công", tableTab(assignmentTable, assignmentState));
         tabs.addTab("Lịch sử", tableTab(new JTable(trackingModel), trackingState));
         totals.setEditable(false);
         JPanel paymentTab = tableTab(new JTable(paymentModel), paymentState);
@@ -102,6 +109,8 @@ public final class ShipmentDetailDialog extends JDialog {
                 if (request != generation || !isDisplayable() || !session.isValid()) return;
                 refreshButton.setEnabled(true);
                 if (failure != null) {
+                    clearData();
+                    assignmentState.setText("Lỗi tải dữ liệu.");
                     state.setText(" Lỗi tải dữ liệu. Có thể bấm Làm mới.");
                 } else if (value.isEmpty()) {
                     state.setText(" Không tìm thấy vận đơn.");
@@ -127,6 +136,19 @@ public final class ShipmentDetailDialog extends JDialog {
                 + "\nCOD: " + money(row.codAmount())
                 + "\nGhi chú: " + display(row.notes()));
         info.setCaretPosition(0);
+        assignmentModel.setRowCount(0);
+        for (AssignmentRow assignment : detail.assignments()) {
+            assignmentModel.addRow(new Object[]{
+                    assignment.assignmentId(),
+                    "SP" + assignment.shipperId() + " — " + assignment.shipperName(),
+                    "XE" + assignment.vehicleId() + " — " + assignment.plateNumber(),
+                    date(assignment.assignedAt()),
+                    assignment.endedAt() == null ? "—" : date(assignment.endedAt()),
+                    assignment.status(),
+                    assignment.endReason() == null ? "—" : assignment.endReason()});
+        }
+        assignmentState.setText(detail.assignments().isEmpty()
+                ? "Chưa có lịch sử phân công" : " ");
         trackingModel.setRowCount(0);
         for (TrackingRow log : detail.tracking()) {
             trackingModel.addRow(new Object[]{date(log.changedAt()),
@@ -155,8 +177,10 @@ public final class ShipmentDetailDialog extends JDialog {
     private void clearData() {
         info.setText("");
         totals.setText("");
+        assignmentModel.setRowCount(0);
         trackingModel.setRowCount(0);
         paymentModel.setRowCount(0);
+        assignmentState.setText(" ");
         trackingState.setText(" ");
         paymentState.setText(" ");
     }

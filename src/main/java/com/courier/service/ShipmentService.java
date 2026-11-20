@@ -2,6 +2,8 @@ package com.courier.service;
 
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
+import com.courier.dao.AssignmentDAO;
+import com.courier.dao.AssignmentDAO.AssignmentHistoryRow;
 import com.courier.dao.CustomerDAO;
 import com.courier.dao.PaymentDAO;
 import com.courier.dao.ServiceTypeDAO;
@@ -12,6 +14,7 @@ import com.courier.model.Customer;
 import com.courier.model.ServiceType;
 import com.courier.model.Shipment;
 import com.courier.model.ShipmentDetail;
+import com.courier.model.ShipmentDetail.AssignmentRow;
 import com.courier.model.ShipmentDetail.PaymentRow;
 import com.courier.model.ShipmentDetail.PaymentSummary;
 import com.courier.model.enums.TransactionType;
@@ -45,6 +48,7 @@ public final class ShipmentService {
     private final CustomerDAO customers = new CustomerDAO();
     private final TrackingService tracking = new TrackingService();
     private final TrackingLogDAO trackingLogs = new TrackingLogDAO();
+    private final AssignmentDAO assignments = new AssignmentDAO();
     private final PaymentDAO payments = new PaymentDAO();
     private final ConnectionProvider connections;
 
@@ -174,7 +178,7 @@ public final class ShipmentService {
         }
     }
 
-    /** Reads the currently available S05 detail data on one caller-owned connection. */
+    /** Reads all S05 detail data on one caller-owned connection. */
     public Optional<ShipmentDetail> getDetail(int shipmentId, AdminSession session)
             throws SQLException, ShipmentException {
         requireSession(session);
@@ -188,11 +192,19 @@ public final class ShipmentService {
                     .orElseThrow(() -> error(NOT_FOUND, "senderCustomerId", "Không tìm thấy người gửi."));
             ServiceType rate = serviceTypes.findById(conn, shipment.serviceTypeId())
                     .orElseThrow(() -> error(NOT_FOUND, "serviceTypeId", "Không tìm thấy dịch vụ."));
+            List<AssignmentRow> assignmentHistory = assignmentRows(
+                    assignments.findHistoryByShipmentId(conn, shipmentId));
             List<PaymentRow> history = payments.findByShipmentId(conn, shipmentId);
             return Optional.of(new ShipmentDetail(shipment, sender, rate,
-                    trackingLogs.findByShipmentId(conn, shipmentId), history,
+                    assignmentHistory, trackingLogs.findByShipmentId(conn, shipmentId), history,
                     paymentSummary(shipment, history)));
         }
+    }
+
+    static List<AssignmentRow> assignmentRows(List<AssignmentHistoryRow> history) {
+        return history.stream().map(row -> new AssignmentRow(row.assignmentId(), row.shipperId(),
+                row.shipperName(), row.vehicleId(), row.plateNumber(), row.assignedAt(),
+                row.endedAt(), row.status(), row.endReason())).toList();
     }
 
     private static PaymentSummary paymentSummary(Shipment shipment, List<PaymentRow> history) {

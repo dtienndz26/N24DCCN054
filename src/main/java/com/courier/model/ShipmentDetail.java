@@ -7,14 +7,20 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** Read-only S05 view. Assignment history will be added after TV3 hands over its API. */
+/** Read-only S05 shipment details. */
 public record ShipmentDetail(Shipment shipment, Customer sender, ServiceType serviceType,
-                             List<TrackingRow> tracking, List<PaymentRow> payments,
+                             List<AssignmentRow> assignments, List<TrackingRow> tracking,
+                             List<PaymentRow> payments,
                              PaymentSummary paymentSummary) {
     public ShipmentDetail {
+        assignments = List.copyOf(assignments);
         tracking = List.copyOf(tracking);
         payments = List.copyOf(payments);
     }
+
+    public record AssignmentRow(int assignmentId, int shipperId, String shipperName,
+                                int vehicleId, String plateNumber, LocalDateTime assignedAt,
+                                LocalDateTime endedAt, String status, String endReason) { }
 
     public record TrackingRow(int trackingId, ShipmentStatus oldStatus, ShipmentStatus newStatus,
                               String note, LocalDateTime changedAt, int adminId) { }

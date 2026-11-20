@@ -2,6 +2,7 @@ package com.courier.service;
 
 import com.courier.config.ConnectionFactory;
 import com.courier.model.ShipmentDetail;
+import com.courier.model.ShipmentDetail.AssignmentRow;
 import com.courier.model.enums.TransactionType;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -36,8 +37,16 @@ public final class ShipmentDetailJdbcSmoke {
                 "VD44 initial log");
         check(vd44.payments().isEmpty() && vd44.paymentSummary().codCollected().signum() == 0,
                 "VD44 has no payment");
+        check(vd44.assignments().isEmpty(), "VD44 has no assignment");
         check(vd44.sender().getName() != null && vd44.serviceType().name() != null,
                 "Current sender and service names");
+
+        ShipmentDetail vd1 = service.getDetail(1, session).orElseThrow();
+        check(vd1.assignments().size() == 1, "VD1 assignment history");
+        try (Connection conn = openChecked()) {
+            check(matchesDirectAssignment(conn, vd1.assignments().getFirst()),
+                    "VD1 history matches assignment, shipper and historical vehicle");
+        }
 
         ShipmentDetail vd35 = service.getDetail(35, session).orElseThrow();
         check(vd35.paymentSummary().codCollected().compareTo(new BigDecimal("118000")) == 0
@@ -89,6 +98,32 @@ public final class ShipmentDetailJdbcSmoke {
                 "SELECT is_active FROM dbo.admins WHERE admin_id = 1");
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getBoolean(1);
+        }
+    }
+
+    private static boolean matchesDirectAssignment(Connection conn, AssignmentRow row) throws SQLException {
+        try (PreparedStatement statement = conn.prepareStatement("""
+                SELECT a.assignment_id, a.shipper_id, s.name, a.vehicle_id, v.plate_number,
+                       a.assigned_at, a.ended_at, a.status, a.end_reason
+                FROM dbo.assignments a
+                JOIN dbo.shippers s ON s.shipper_id = a.shipper_id
+                JOIN dbo.vehicles v ON v.vehicle_id = a.vehicle_id
+                WHERE a.shipment_id = 1
+                """); ResultSet result = statement.executeQuery()) {
+            if (!result.next()) return false;
+            var ended = result.getTimestamp(7);
+            boolean matches = row.assignmentId() == result.getInt(1)
+                    && row.shipperId() == result.getInt(2)
+                    && row.shipperName().equals(result.getNString(3))
+                    && row.vehicleId() == result.getInt(4)
+                    && row.plateNumber().equals(result.getString(5))
+                    && row.assignedAt().equals(result.getTimestamp(6).toLocalDateTime())
+                    && (ended == null ? row.endedAt() == null
+                        : ended.toLocalDateTime().equals(row.endedAt()))
+                    && row.status().equals(result.getString(8))
+                    && (result.getString(9) == null ? row.endReason() == null
+                        : result.getString(9).equals(row.endReason()));
+            return matches && !result.next();
         }
     }
 
