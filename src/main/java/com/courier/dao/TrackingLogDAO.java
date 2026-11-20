@@ -1,14 +1,46 @@
 package com.courier.dao;
 
+import com.courier.model.ShipmentDetail.TrackingRow;
 import com.courier.model.enums.ShipmentStatus;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** SQL writes for tracking history; the caller owns the connection and transaction. */
 public final class TrackingLogDAO {
+    /** All events, including the initial NULL old status. */
+    public List<TrackingRow> findByShipmentId(Connection conn, int shipmentId) throws SQLException {
+        String sql = """
+                SELECT tracking_id, old_status, new_status, note, changed_at, admin_id
+                FROM dbo.tracking_logs WHERE shipment_id = ?
+                ORDER BY changed_at, tracking_id
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            try (ResultSet result = statement.executeQuery()) {
+                List<TrackingRow> rows = new ArrayList<>();
+                while (result.next()) {
+                    String old = result.getString("old_status");
+                    rows.add(new TrackingRow(result.getInt("tracking_id"),
+                            old == null ? null : ShipmentStatus.valueOf(old),
+                            ShipmentStatus.valueOf(result.getString("new_status")),
+                            result.getNString("note"),
+                            result.getTimestamp("changed_at").toLocalDateTime(),
+                            result.getInt("admin_id")));
+                }
+                return List.copyOf(rows);
+            }
+        } catch (SQLException e) {
+            throw new SQLException("Cannot read shipment tracking history from SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+    }
+
     private static final String INSERT_INITIAL_SQL = """
             INSERT INTO dbo.tracking_logs
                 (shipment_id, old_status, new_status, note, admin_id)
