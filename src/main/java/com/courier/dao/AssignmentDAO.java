@@ -17,6 +17,50 @@ public final class AssignmentDAO {
 
     public record ActiveAssignment(int assignmentId, int shipperId, int vehicleId) { }
 
+    public int insertActive(Connection conn, int shipmentId, int shipperId, int vehicleId)
+            throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Assignment insert requires a transaction.", "25000");
+        String sql = """
+                INSERT INTO dbo.assignments (shipment_id, shipper_id, vehicle_id, status)
+                OUTPUT INSERTED.assignment_id
+                VALUES (?, ?, ?, 'ACTIVE')
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, shipmentId);
+            ps.setInt(2, shipperId);
+            ps.setInt(3, vehicleId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getInt(1);
+            }
+        }
+        throw new SQLException("Assignment insert returned no ID.", "HY000");
+    }
+
+    public int closeUnassigned(Connection conn, int assignmentId) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Assignment close requires a transaction.", "25000");
+        String sql = """
+                UPDATE dbo.assignments SET status = 'CLOSED', end_reason = 'UNASSIGNED',
+                    ended_at = SYSDATETIME()
+                WHERE assignment_id = ? AND status = 'ACTIVE'
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, assignmentId);
+            return ps.executeUpdate();
+        }
+    }
+
+    /** Call only after the writer holds the shipper parent lock. */
+    public int countActiveByShipper(Connection conn, int shipperId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM dbo.assignments WHERE shipper_id = ? AND status = 'ACTIVE'";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, shipperId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
     public Optional<ActiveAssignment> findActiveByShipmentId(Connection conn, int shipmentId)
             throws SQLException {
         return active(conn, shipmentId, false);

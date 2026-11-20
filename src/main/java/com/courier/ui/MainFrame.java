@@ -3,6 +3,7 @@ package com.courier.ui;
 import com.courier.service.AdminSession;
 import com.courier.service.AuthenticationService;
 import com.courier.service.CustomerService;
+import com.courier.service.DispatchService;
 import com.courier.service.ShipperService;
 import com.courier.service.ShipmentService;
 import com.courier.service.VehicleService;
@@ -112,6 +113,8 @@ public class MainFrame extends JFrame {
                 panel = new VehiclePanel(vehicleService, session);
             }else if(function.equals("Vận đơn")){
                 panel = new ShipmentPanel(new ShipmentService(), customerService, session);
+            }else if(function.equals("Điều phối")){
+                panel = new DispatchPanel(new DispatchService(), session);
             }
             else {
                 panel = new JPanel(new BorderLayout());
