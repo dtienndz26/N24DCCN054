@@ -267,31 +267,8 @@ public final class ShipmentPanel extends JPanel {
     private void showDetails() {
         Shipment selected = selectedShipment();
         if (selected == null || busy) return;
-        runTask("Đang tải chi tiết...", () -> shipments.getById(selected.shipmentId(), session), result -> {
-            if (result.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "Không tìm thấy vận đơn. Vui lòng làm mới.",
-                        "Vận đơn", JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
-            Shipment row = result.get();
-            JTextArea details = new JTextArea(17, 48);
-            details.setEditable(false);
-            details.setText("Mã vận đơn: " + row.trackingCode() + "\nNgày tạo: " + DATE_TIME.format(row.createdAt())
-                    + "\nTrạng thái: " + statusName(row.status())
-                    + "\nNgười gửi: " + customerName(row.senderCustomerId())
-                    + "\nNgười nhận: " + row.recipientName() + " — " + row.recipientPhone()
-                    + "\nĐịa chỉ lấy: " + row.pickupAddress()
-                    + "\nĐịa chỉ giao: " + row.deliveryAddress()
-                    + "\nHàng hóa: " + row.goodsDescription()
-                    + "\nDịch vụ: " + serviceName(row.serviceTypeId())
-                    + "\nTrọng lượng: " + row.weightKg().toPlainString() + " kg"
-                    + "\nPhí đã lưu: " + money(row.shippingFee())
-                    + "\nCOD: " + money(row.codAmount())
-                    + "\nGhi chú: " + (row.notes() == null ? "" : row.notes()));
-            details.setCaretPosition(0);
-            JOptionPane.showMessageDialog(this, new JScrollPane(details), "Chi tiết " + row.trackingCode(),
-                    JOptionPane.PLAIN_MESSAGE);
-        });
+        new ShipmentDetailDialog(SwingUtilities.getWindowAncestor(this), shipments,
+                session, selected.shipmentId()).setVisible(true);
     }
 
     private void openEditor(Shipment original) {

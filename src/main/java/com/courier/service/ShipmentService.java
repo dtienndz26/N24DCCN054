@@ -2,13 +2,22 @@ package com.courier.service;
 
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
+import com.courier.dao.AssignmentDAO;
+import com.courier.dao.AssignmentDAO.AssignmentHistoryRow;
 import com.courier.dao.CustomerDAO;
+import com.courier.dao.PaymentDAO;
 import com.courier.dao.ServiceTypeDAO;
 import com.courier.dao.ShipmentDAO;
+import com.courier.dao.TrackingLogDAO;
 import com.courier.factory.ShippingFeeStrategyFactory;
 import com.courier.model.Customer;
 import com.courier.model.ServiceType;
 import com.courier.model.Shipment;
+import com.courier.model.ShipmentDetail;
+import com.courier.model.ShipmentDetail.AssignmentRow;
+import com.courier.model.ShipmentDetail.PaymentRow;
+import com.courier.model.ShipmentDetail.PaymentSummary;
+import com.courier.model.enums.TransactionType;
 import com.courier.model.enums.ServiceCode;
 import com.courier.model.enums.ShipmentStatus;
 import com.courier.strategy.ShippingFeeStrategy;
@@ -38,6 +47,9 @@ public final class ShipmentService {
     private final AdminDAO admins = new AdminDAO();
     private final CustomerDAO customers = new CustomerDAO();
     private final TrackingService tracking = new TrackingService();
+    private final TrackingLogDAO trackingLogs = new TrackingLogDAO();
+    private final AssignmentDAO assignments = new AssignmentDAO();
+    private final PaymentDAO payments = new PaymentDAO();
     private final ConnectionProvider connections;
 
     public ShipmentService() {
@@ -164,6 +176,50 @@ public final class ShipmentService {
             verifyAdmin(conn, session);
             return shipmentId <= 0 ? Optional.empty() : shipments.findById(conn, shipmentId);
         }
+    }
+
+    /** Reads all S05 detail data on one caller-owned connection. */
+    public Optional<ShipmentDetail> getDetail(int shipmentId, AdminSession session)
+            throws SQLException, ShipmentException {
+        requireSession(session);
+        if (shipmentId <= 0) throw error(VALIDATION_ERROR, "shipmentId", "Mã vận đơn không hợp lệ.");
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            Optional<Shipment> found = shipments.findById(conn, shipmentId);
+            if (found.isEmpty()) return Optional.empty();
+            Shipment shipment = found.get();
+            Customer sender = customers.findById(conn, shipment.senderCustomerId())
+                    .orElseThrow(() -> error(NOT_FOUND, "senderCustomerId", "Không tìm thấy người gửi."));
+            ServiceType rate = serviceTypes.findById(conn, shipment.serviceTypeId())
+                    .orElseThrow(() -> error(NOT_FOUND, "serviceTypeId", "Không tìm thấy dịch vụ."));
+            List<AssignmentRow> assignmentHistory = assignmentRows(
+                    assignments.findHistoryByShipmentId(conn, shipmentId));
+            List<PaymentRow> history = payments.findByShipmentId(conn, shipmentId);
+            return Optional.of(new ShipmentDetail(shipment, sender, rate,
+                    assignmentHistory, trackingLogs.findByShipmentId(conn, shipmentId), history,
+                    paymentSummary(shipment, history)));
+        }
+    }
+
+    static List<AssignmentRow> assignmentRows(List<AssignmentHistoryRow> history) {
+        return history.stream().map(row -> new AssignmentRow(row.assignmentId(), row.shipperId(),
+                row.shipperName(), row.vehicleId(), row.plateNumber(), row.assignedAt(),
+                row.endedAt(), row.status(), row.endReason())).toList();
+    }
+
+    private static PaymentSummary paymentSummary(Shipment shipment, List<PaymentRow> history) {
+        BigDecimal feePaid = BigDecimal.ZERO;
+        BigDecimal codCollected = BigDecimal.ZERO;
+        BigDecimal codRemitted = BigDecimal.ZERO;
+        for (PaymentRow payment : history) {
+            if (payment.type() == TransactionType.SHIPPING_FEE) feePaid = feePaid.add(payment.amount());
+            else if (payment.type() == TransactionType.COD_COLLECTED)
+                codCollected = codCollected.add(payment.amount());
+            else if (payment.type() == TransactionType.COD_REMITTED)
+                codRemitted = codRemitted.add(payment.amount());
+        }
+        return new PaymentSummary(shipment.shippingFee(), feePaid, shipment.codAmount(),
+                codCollected, codRemitted, codCollected.subtract(codRemitted).max(BigDecimal.ZERO));
     }
 
     public List<ServiceType> listAvailableServices(AdminSession session)
