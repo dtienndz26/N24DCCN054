@@ -1,0 +1,88 @@
+package com.courier.dao;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * S05.2: Đọc lịch sử phân công của vận đơn.
+ * Caller owns the Connection — không tự commit/rollback/close.
+ */
+public final class AssignmentDAO {
+
+    private static final String HISTORY_SQL = """
+            SELECT
+                a.assignment_id,
+                a.shipper_id,
+                s.name        AS shipper_name,
+                a.vehicle_id,
+                v.plate_number,
+                a.assigned_at,
+                a.ended_at,
+                a.status      AS assignment_status,
+                a.end_reason
+            FROM dbo.assignments AS a
+            JOIN dbo.shippers    AS s ON a.shipper_id = s.shipper_id
+            JOIN dbo.vehicles    AS v ON a.vehicle_id = v.vehicle_id
+            WHERE a.shipment_id = ?
+            ORDER BY a.assigned_at ASC, a.assignment_id ASC
+            """;
+
+    /**
+     * Trả toàn bộ lịch sử phân công của một vận đơn, kể cả ACTIVE/CLOSED/COMPLETED.
+     * Xe lịch sử lấy từ assignments.vehicle_id — không dùng shippers.vehicle_id.
+     *
+     * @param conn       Connection của caller (không đóng bên trong)
+     * @param shipmentId ID vận đơn cần truy vấn
+     * @return           Danh sách lịch sử, rỗng nếu chưa có phân công
+     * @throws SQLException nếu lỗi DB
+     */
+    public List<AssignmentHistoryRow> findHistoryByShipmentId(Connection conn, int shipmentId)
+            throws SQLException {
+        List<AssignmentHistoryRow> rows = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(HISTORY_SQL)) {
+            ps.setInt(1, shipmentId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    var endedAtTs  = rs.getTimestamp("ended_at");
+                    LocalDateTime endedAt = endedAtTs == null ? null : endedAtTs.toLocalDateTime();
+                    rows.add(new AssignmentHistoryRow(
+                        rs.getInt("assignment_id"),
+                        rs.getInt("shipper_id"),
+                        rs.getNString("shipper_name"),
+                        rs.getInt("vehicle_id"),
+                        rs.getString("plate_number"),
+                        rs.getTimestamp("assigned_at").toLocalDateTime(),
+                        endedAt,
+                        rs.getString("assignment_status"),
+                        rs.getString("end_reason")   // nullable
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            throw new SQLException(
+                "Cannot read assignment history from SQL Server.", e.getSQLState(), e.getErrorCode(), e);
+        }
+        return List.copyOf(rows);
+    }
+
+    /**
+     * Dữ liệu một lần phân công — dùng chung với tab Phân công trong ShipmentDetailDialog.
+     * endedAt và endReason có thể null (assignment đang ACTIVE).
+     */
+    public record AssignmentHistoryRow(
+            int           assignmentId,
+            int           shipperId,
+            String        shipperName,
+            int           vehicleId,
+            String        plateNumber,
+            LocalDateTime assignedAt,
+            LocalDateTime endedAt,     // null nếu ACTIVE
+            String        status,
+            String        endReason    // null nếu ACTIVE
+    ) {}
+}
