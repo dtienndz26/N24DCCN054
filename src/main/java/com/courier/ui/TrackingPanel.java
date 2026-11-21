@@ -117,6 +117,7 @@ public final class TrackingPanel extends JPanel {
             case DANG_GIAO -> "Đang giao";
             case CHO_HOAN_HANG -> "Chờ hoàn hàng";
             case DA_GIAO -> "Đã giao";
+            case GIAO_THAT_BAI -> "Giao thất bại";
             case DA_HOAN_HANG -> "Đã hoàn hàng";
             default -> status.name();
         };
