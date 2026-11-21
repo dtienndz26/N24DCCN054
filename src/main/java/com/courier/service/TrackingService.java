@@ -10,6 +10,7 @@ import com.courier.dao.TrackingLogDAO;
 import com.courier.dao.VehicleDAO;
 import com.courier.model.Shipment;
 import com.courier.model.ShipmentDetail.TrackingRow;
+import com.courier.model.enums.AssignmentEndReason;
 import com.courier.model.enums.ShipmentStatus;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -17,7 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Owns tracking writes; T03 permits only pickup and start-delivery transitions. */
+/** Owns tracking writes, including completion of the active assignment. */
 public final class TrackingService {
     public static final String VALIDATION_ERROR = "VALIDATION_ERROR";
     public static final String SESSION_INVALID = "SESSION_INVALID";
@@ -95,6 +96,8 @@ public final class TrackingService {
     static List<ShipmentStatus> allowedNextStates(ShipmentStatus current) {
         if (current == ShipmentStatus.DA_PHAN_CONG) return List.of(ShipmentStatus.DA_LAY_HANG);
         if (current == ShipmentStatus.DA_LAY_HANG) return List.of(ShipmentStatus.DANG_GIAO);
+        if (current == ShipmentStatus.DANG_GIAO) return List.of(ShipmentStatus.DA_GIAO);
+        if (current == ShipmentStatus.CHO_HOAN_HANG) return List.of(ShipmentStatus.DA_HOAN_HANG);
         return List.of();
     }
 
@@ -112,7 +115,7 @@ public final class TrackingService {
         }
         if (note != null && note.isEmpty()) note = null;
         if (!allowedNextStates(command.expectedStatus()).contains(command.nextStatus())) {
-            throw error(INVALID_TRANSITION, "Chỉ được xác nhận lấy hàng hoặc bắt đầu giao đúng thứ tự.");
+            throw error(INVALID_TRANSITION, "Chuyển trạng thái vận đơn không hợp lệ.");
         }
         String finalNote = note;
 
@@ -147,6 +150,14 @@ public final class TrackingService {
                         || assignments.countActiveByShipment(conn, command.shipmentId()) != 1
                         || trackingLogs.latestId(conn, command.shipmentId()) != command.expectedLastTrackingId()) {
                     throw error(STALE_DATA, "Trạng thái hoặc phân công đã thay đổi. Hãy tải lại.");
+                }
+                AssignmentEndReason completion = switch (command.nextStatus()) {
+                    case DA_GIAO -> AssignmentEndReason.DELIVERED;
+                    case DA_HOAN_HANG -> AssignmentEndReason.RETURNED;
+                    default -> null;
+                };
+                if (completion != null && assignments.complete(conn, active.assignmentId(), completion) != 1) {
+                    throw error(STALE_DATA, "Phân công đã thay đổi. Hãy tải lại.");
                 }
                 if (shipments.updateStatusIfExpected(conn, command.shipmentId(), current.status(),
                         command.nextStatus()) != 1) {

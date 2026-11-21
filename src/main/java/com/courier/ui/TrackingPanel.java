@@ -20,7 +20,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
-/** Readable T03 tracking screen; only pickup and start-delivery can be written here. */
+/** Tracking screen; available transitions come from TrackingService. */
 public final class TrackingPanel extends JPanel {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     private final TrackingService service;
@@ -115,6 +115,9 @@ public final class TrackingPanel extends JPanel {
             case DA_PHAN_CONG -> "Đã phân công";
             case DA_LAY_HANG -> "Đã lấy hàng";
             case DANG_GIAO -> "Đang giao";
+            case CHO_HOAN_HANG -> "Chờ hoàn hàng";
+            case DA_GIAO -> "Đã giao";
+            case DA_HOAN_HANG -> "Đã hoàn hàng";
             default -> status.name();
         };
     }
