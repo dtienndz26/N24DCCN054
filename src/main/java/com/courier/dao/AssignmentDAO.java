@@ -1,5 +1,6 @@
 package com.courier.dao;
 
+import com.courier.model.enums.AssignmentEndReason;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -105,6 +106,24 @@ public final class AssignmentDAO {
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, assignmentId);
+            return ps.executeUpdate();
+        }
+    }
+
+    /** Complete the single ACTIVE assignment inside the caller's transaction. */
+    public int complete(Connection conn, int assignmentId, AssignmentEndReason reason) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Assignment completion requires a transaction.", "25000");
+        if (reason != AssignmentEndReason.DELIVERED && reason != AssignmentEndReason.RETURNED) {
+            throw new SQLException("Invalid assignment completion reason.", "22023");
+        }
+        String sql = """
+                UPDATE dbo.assignments SET status = 'COMPLETED', end_reason = ?,
+                    ended_at = SYSDATETIME()
+                WHERE assignment_id = ? AND status = 'ACTIVE'
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, reason.name());
+            ps.setInt(2, assignmentId);
             return ps.executeUpdate();
         }
     }
