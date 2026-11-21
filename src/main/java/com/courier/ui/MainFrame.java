@@ -4,6 +4,7 @@ import com.courier.service.AdminSession;
 import com.courier.service.AuthenticationService;
 import com.courier.service.CustomerService;
 import com.courier.service.DispatchService;
+import com.courier.service.PaymentService;
 import com.courier.service.ShipperService;
 import com.courier.service.ShipmentService;
 import com.courier.service.TrackingService;
@@ -118,6 +119,8 @@ public class MainFrame extends JFrame {
                 panel = new DispatchPanel(new DispatchService(), session);
             }else if(function.equals("Theo dõi")){
                 panel = new TrackingPanel(new TrackingService(), session);
+            }else if(function.equals("Thanh toán / COD")){
+                panel = new PaymentPanel(new PaymentService(), session);
             }
             else {
                 panel = new JPanel(new BorderLayout());

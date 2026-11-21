@@ -2,16 +2,98 @@ package com.courier.dao;
 
 import com.courier.model.ShipmentDetail.PaymentRow;
 import com.courier.model.enums.PaymentMethodCode;
+import com.courier.model.enums.ShipmentStatus;
 import com.courier.model.enums.TransactionType;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Read-only payment history for S05; the caller owns the Connection. */
+/** Payment queries and writes; the caller owns the Connection and its transaction. */
 public final class PaymentDAO {
+    public record ShippingFeeRow(int shipmentId, String trackingCode, String senderName,
+                                 ShipmentStatus status, BigDecimal shippingFee,
+                                 Integer paymentId, PaymentMethodCode method,
+                                 String referenceCode, LocalDateTime recordedAt) {
+        public boolean alreadyRecorded() { return paymentId != null; }
+    }
+
+    /** One row per shipment; only the SHIPPING_FEE payment is joined. */
+    public List<ShippingFeeRow> listShippingFeeRows(Connection conn) throws SQLException {
+        String sql = """
+                SELECT s.shipment_id, s.tracking_code, c.name AS sender_name, s.status,
+                       s.shipping_fee, p.payment_id, p.payment_method, p.reference_code, p.recorded_at
+                FROM dbo.shipments AS s
+                JOIN dbo.customers AS c ON c.customer_id = s.sender_customer_id
+                LEFT JOIN dbo.payments AS p
+                  ON p.shipment_id = s.shipment_id AND p.transaction_type = 'SHIPPING_FEE'
+                ORDER BY s.created_at DESC, s.shipment_id DESC
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql);
+             ResultSet result = statement.executeQuery()) {
+            List<ShippingFeeRow> rows = new ArrayList<>();
+            while (result.next()) {
+                int paymentId = result.getInt("payment_id");
+                Integer existingId = result.wasNull() ? null : paymentId;
+                String method = result.getString("payment_method");
+                Timestamp recorded = result.getTimestamp("recorded_at");
+                rows.add(new ShippingFeeRow(result.getInt("shipment_id"), result.getString("tracking_code"),
+                        result.getNString("sender_name"), ShipmentStatus.valueOf(result.getString("status")),
+                        result.getBigDecimal("shipping_fee"), existingId,
+                        method == null ? null : PaymentMethodCode.valueOf(method),
+                        result.getNString("reference_code"), recorded == null ? null : recorded.toLocalDateTime()));
+            }
+            return List.copyOf(rows);
+        } catch (SQLException e) {
+            throw new SQLException("Cannot read shipping fee rows from SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+    }
+
+    public boolean existsByShipmentAndType(Connection conn, int shipmentId, TransactionType type)
+            throws SQLException {
+        String sql = "SELECT 1 FROM dbo.payments WITH (UPDLOCK, HOLDLOCK) "
+                + "WHERE shipment_id = ? AND transaction_type = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setString(2, type.name());
+            try (ResultSet result = statement.executeQuery()) { return result.next(); }
+        }
+    }
+
+    public int insertShippingFee(Connection conn, int shipmentId, BigDecimal amount,
+                                 PaymentMethodCode method, String referenceCode, int adminId)
+            throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Payment insert requires a transaction.", "25000");
+        String sql = """
+                INSERT INTO dbo.payments
+                    (shipment_id, assignment_id, transaction_type, amount, payment_method, reference_code, admin_id)
+                OUTPUT INSERTED.payment_id
+                VALUES (?, NULL, 'SHIPPING_FEE', ?, ?, ?, ?)
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setBigDecimal(2, amount);
+            statement.setString(3, method.name());
+            if (referenceCode == null) statement.setNull(4, Types.NVARCHAR);
+            else statement.setNString(4, referenceCode);
+            statement.setInt(5, adminId);
+            try (ResultSet result = statement.executeQuery()) {
+                if (result.next()) return result.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new SQLException("Cannot record the shipping fee in SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+        throw new SQLException("Payment insert returned no ID.", "HY000");
+    }
+
     public List<PaymentRow> findByShipmentId(Connection conn, int shipmentId) throws SQLException {
         String sql = """
                 SELECT payment_id, transaction_type, amount, payment_method,
