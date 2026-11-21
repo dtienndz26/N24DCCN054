@@ -6,6 +6,7 @@ import com.courier.service.CustomerService;
 import com.courier.service.DispatchService;
 import com.courier.service.ShipperService;
 import com.courier.service.ShipmentService;
+import com.courier.service.TrackingService;
 import com.courier.service.VehicleService;
 import javax.swing.*;
 import java.awt.*;
@@ -115,6 +116,8 @@ public class MainFrame extends JFrame {
                 panel = new ShipmentPanel(new ShipmentService(), customerService, session);
             }else if(function.equals("Điều phối")){
                 panel = new DispatchPanel(new DispatchService(), session);
+            }else if(function.equals("Theo dõi")){
+                panel = new TrackingPanel(new TrackingService(), session);
             }
             else {
                 panel = new JPanel(new BorderLayout());

@@ -61,6 +61,17 @@ public final class AssignmentDAO {
         }
     }
 
+    public int countActiveByShipment(Connection conn, int shipmentId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM dbo.assignments WHERE shipment_id = ? AND status = 'ACTIVE'";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, shipmentId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
     public Optional<ActiveAssignment> findActiveByShipmentId(Connection conn, int shipmentId)
             throws SQLException {
         return active(conn, shipmentId, false);
