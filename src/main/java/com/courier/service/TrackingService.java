@@ -89,14 +89,23 @@ public final class TrackingService {
             verifyAdmin(conn, session);
             Shipment shipment = shipments.findById(conn, shipmentId)
                     .orElseThrow(() -> error(NOT_FOUND, "Không tìm thấy vận đơn."));
-            return allowedNextStates(shipment.status());
+            int failures = trackingLogs.countDeliveryFailures(conn, shipmentId);
+            return allowedNextStates(shipment.status(), failures);
         }
     }
 
-    static List<ShipmentStatus> allowedNextStates(ShipmentStatus current) {
+    static List<ShipmentStatus> allowedNextStates(ShipmentStatus current, int failures) {
         if (current == ShipmentStatus.DA_PHAN_CONG) return List.of(ShipmentStatus.DA_LAY_HANG);
         if (current == ShipmentStatus.DA_LAY_HANG) return List.of(ShipmentStatus.DANG_GIAO);
-        if (current == ShipmentStatus.DANG_GIAO) return List.of(ShipmentStatus.DA_GIAO);
+        if (current == ShipmentStatus.DANG_GIAO) return failures < 3
+                ? List.of(ShipmentStatus.DA_GIAO, ShipmentStatus.GIAO_THAT_BAI)
+                : List.of(ShipmentStatus.DA_GIAO);
+        if (current == ShipmentStatus.GIAO_THAT_BAI) {
+            if (failures < 1 || failures > 3) return List.of();
+            return failures < 3
+                    ? List.of(ShipmentStatus.DANG_GIAO, ShipmentStatus.CHO_HOAN_HANG)
+                    : List.of(ShipmentStatus.CHO_HOAN_HANG);
+        }
         if (current == ShipmentStatus.CHO_HOAN_HANG) return List.of(ShipmentStatus.DA_HOAN_HANG);
         return List.of();
     }
@@ -114,7 +123,11 @@ public final class TrackingService {
             throw error(VALIDATION_ERROR, "Ghi chú không quá 500 ký tự.");
         }
         if (note != null && note.isEmpty()) note = null;
-        if (!allowedNextStates(command.expectedStatus()).contains(command.nextStatus())) {
+        if (command.nextStatus() == ShipmentStatus.GIAO_THAT_BAI && note == null) {
+            throw error(VALIDATION_ERROR, "Cần nhập lý do giao thất bại trong ô ghi chú.");
+        }
+        // The early check validates the transition shape; the real count is read under the shipment lock.
+        if (!allowedNextStates(command.expectedStatus(), 1).contains(command.nextStatus())) {
             throw error(INVALID_TRANSITION, "Chuyển trạng thái vận đơn không hợp lệ.");
         }
         String finalNote = note;
@@ -150,6 +163,10 @@ public final class TrackingService {
                         || assignments.countActiveByShipment(conn, command.shipmentId()) != 1
                         || trackingLogs.latestId(conn, command.shipmentId()) != command.expectedLastTrackingId()) {
                     throw error(STALE_DATA, "Trạng thái hoặc phân công đã thay đổi. Hãy tải lại.");
+                }
+                int failures = trackingLogs.countDeliveryFailures(conn, command.shipmentId());
+                if (!allowedNextStates(current.status(), failures).contains(command.nextStatus())) {
+                    throw error(INVALID_TRANSITION, "Đã đủ ba lần giao thất bại hoặc chuyển trạng thái không hợp lệ.");
                 }
                 AssignmentEndReason completion = switch (command.nextStatus()) {
                     case DA_GIAO -> AssignmentEndReason.DELIVERED;

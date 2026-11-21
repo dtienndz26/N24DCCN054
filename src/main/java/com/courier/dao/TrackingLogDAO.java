@@ -13,6 +13,18 @@ import java.util.Objects;
 
 /** SQL writes for tracking history; the caller owns the connection and transaction. */
 public final class TrackingLogDAO {
+    public int countDeliveryFailures(Connection conn, int shipmentId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM dbo.tracking_logs WHERE shipment_id = ? "
+                + "AND new_status = 'GIAO_THAT_BAI'";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            try (ResultSet result = statement.executeQuery()) {
+                result.next();
+                return result.getInt(1);
+            }
+        }
+    }
+
     public int latestId(Connection conn, int shipmentId) throws SQLException {
         String sql = "SELECT TOP (1) tracking_id FROM dbo.tracking_logs WHERE shipment_id = ? "
                 + "ORDER BY changed_at DESC, tracking_id DESC";
