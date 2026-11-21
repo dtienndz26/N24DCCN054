@@ -1,6 +1,7 @@
 package com.courier;
 
 import com.courier.ui.LoginFrame;
+import com.courier.service.AuthenticationService;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
@@ -15,7 +16,8 @@ public class Main {
 
         // Khởi chạy
         SwingUtilities.invokeLater(() -> {
-            LoginFrame login = new LoginFrame();
+            AuthenticationService authenticationService = new AuthenticationService();
+            LoginFrame login = new LoginFrame(authenticationService);
             login.setVisible(true);
         });
     }

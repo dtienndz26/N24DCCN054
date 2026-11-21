@@ -1,17 +1,43 @@
 package com.courier.ui;
 
+import com.courier.service.AdminSession;
+import com.courier.service.AuthenticationService;
+import com.courier.service.CustomerService;
+import com.courier.service.DispatchService;
+import com.courier.service.PaymentService;
+import com.courier.service.ShipperService;
+import com.courier.service.ShipmentService;
+import com.courier.service.TrackingService;
+import com.courier.service.VehicleService;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.Objects;
 
 public class MainFrame extends JFrame {
 
+    private final AuthenticationService authenticationService;
+    private final AdminSession session;
+    private boolean closed;
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel contentPanel = new JPanel(cardLayout);
 
-    public MainFrame() {
+    public MainFrame(AuthenticationService authenticationService, AdminSession session) {
         super("SwiftShip - Quản lý chuyển phát");
+        this.authenticationService = Objects.requireNonNull(authenticationService);
+        if (session == null || !session.isValid()) {
+            throw new IllegalArgumentException("A valid admin session is required.");
+        }
+        this.session = session;
 
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                exitApplication();
+            }
+        });
         setSize(1100, 700);
         setLocationRelativeTo(null);
 
@@ -22,12 +48,9 @@ public class MainFrame extends JFrame {
         JMenuItem logoutItem = new JMenuItem("Đăng xuất");
         JMenuItem exitItem = new JMenuItem("Thoát");
 
-        logoutItem.addActionListener(e -> {
-            new LoginFrame().setVisible(true);
-            dispose();
-        });
+        logoutItem.addActionListener(e -> logout());
 
-        exitItem.addActionListener(e -> System.exit(0));
+        exitItem.addActionListener(e -> exitApplication());
 
         systemMenu.add(logoutItem);
         systemMenu.addSeparator();
@@ -76,6 +99,8 @@ public class MainFrame extends JFrame {
         );
 
         // Tạo các màn hình chức năng
+        VehicleService vehicleService = new VehicleService();
+        CustomerService customerService = new CustomerService();
         for (String function : functions) {
 
             JPanel panel;
@@ -83,7 +108,19 @@ public class MainFrame extends JFrame {
             if (function.equals("Dashboard")) {
                 panel = new DashboardPanel();
             }else if(function.equals("Khách hàng")){
-                panel = new CustomerPanel();
+                panel = new CustomerPanel(customerService, session);
+            }else if(function.equals("Shipper")){
+                panel = new ShipperPanel(new ShipperService(), vehicleService, session);
+            }else if(function.equals("Phương tiện")){
+                panel = new VehiclePanel(vehicleService, session);
+            }else if(function.equals("Vận đơn")){
+                panel = new ShipmentPanel(new ShipmentService(), customerService, session);
+            }else if(function.equals("Điều phối")){
+                panel = new DispatchPanel(new DispatchService(), session);
+            }else if(function.equals("Theo dõi")){
+                panel = new TrackingPanel(new TrackingService(), session);
+            }else if(function.equals("Thanh toán / COD")){
+                panel = new PaymentPanel(new PaymentService(), session);
             }
             else {
                 panel = new JPanel(new BorderLayout());
@@ -117,5 +154,24 @@ public class MainFrame extends JFrame {
         add(statusBar, BorderLayout.SOUTH);
 
         cardLayout.show(contentPanel, "HOME");
+    }
+
+    private void logout() {
+        if (closed) return;
+        dispose();
+        new LoginFrame(authenticationService).setVisible(true);
+    }
+
+    private void exitApplication() {
+        if (closed) return;
+        dispose();
+        System.exit(0);
+    }
+
+    @Override
+    public void dispose() {
+        closed = true;
+        if (authenticationService != null) authenticationService.logout(session);
+        super.dispose();
     }
 }

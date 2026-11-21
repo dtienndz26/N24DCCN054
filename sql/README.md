@@ -1,26 +1,27 @@
-# SQL Server — Schema, dữ liệu mẫu và kiểm thử Giai đoạn 2
+# SQL Server — Schema và dữ liệu mẫu
 
 Các file dùng **T-SQL/Microsoft SQL Server** theo [Project Description v1.3](../docs/specifications/Courier_Management_System_Project_Description_v1.3_SQLServer.md), D03/D04 và B02–B04 đã triển khai. Hướng dẫn cài Java/JDBC nằm trong [README gốc](../README.md).
+
+**Seed hiện tại đã mở rộng:** chạy `01_schema.sql` rồi `02_sample_data.sql` trên một database **mới, trống**. Kết quả là 1 Admin, 3 dịch vụ, 25 khách, 12 xe, 10 Shipper, 40 vận đơn, 22 assignment, 79 tracking và 10 payment. Schema chỉ cho phép 3 mã dịch vụ. Bộ `tests/b04_sample_data_tests.sql` và `CustomerJdbcSmoke` kiểm tra seed B04 **cũ** (5 khách, 0 đơn), nên không chạy chúng trên seed mở rộng.
 
 ## 1. Chọn đúng luồng và database
 
 | Mục đích | Tên database | Thứ tự chạy |
 |---|---|---|
-| Cài mới có dữ liệu B04, dùng cho Java/JDBC | `CourierManagement_B04_Test_<hậu_tố_mới>` | 01_schema.sql → 02_sample_data.sql → tests/b04_sample_data_tests.sql |
+| Cài mới với seed mở rộng, dùng cho Java/JDBC | `CourierManagement_Seed_Test_<hậu_tố_mới>` | 01_schema.sql → 02_sample_data.sql |
 | Kiểm tra ràng buộc B03 riêng | `CourierManagement_B03_Test_<hậu_tố_mới>` | 01_schema.sql → tests/b03_constraints_tests.sql; **không seed B04** |
 
-Ví dụ cài mới: **`CourierManagement_B04_Test_Setup01`**. Nếu đã tồn tại, dùng hậu tố mới, không DROP hoặc xóa dữ liệu cũ. Database B04 này cũng là tên cần điền trong `db.database` và Program arguments của CustomerJdbcSmoke.
+Ví dụ cài mới: **`CourierManagement_Seed_Test_Setup01`**. Nếu đã tồn tại, dùng hậu tố mới, không DROP hoặc xóa dữ liệu cũ. Chọn đúng tên này trong cấu hình JDBC local khi muốn chạy ứng dụng với seed mở rộng.
 
-Script seed chặn database hệ thống, **`CourierManagementDB`** và tiền tố **`CourierManagement_B03_`**. Bộ test B04 chỉ chấp nhận tiền tố **`CourierManagement_B04_Test_`**. Vì vậy hãy dùng mẫu tên trên cho toàn bộ quá trình cài/kiểm thử; không đổi tên database B03 thành đích seed.
+Script seed chặn database hệ thống, **`CourierManagementDB`** và tiền tố **`CourierManagement_B03_`**. Không đổi tên database B03 thành đích seed. Bộ test B04 cũ chỉ chấp nhận tiền tố **`CourierManagement_B04_Test_`** và không tương thích số dòng mới.
 
 ## 2. Thứ tự cài mới trong SSMS
 
 1. Kết nối Database Engine của đúng server/instance. Windows Authentication dùng tài khoản Windows được cấp quyền; SSMS là công cụ quản trị, không thay thế SQL Server.
-2. Tạo một database **mới, trống**, dành riêng cho lần cài này bằng Databases → New Database…; ví dụ CourierManagement_B04_Test_Setup01.
+2. Tạo một database **mới, trống**, dành riêng cho lần cài này bằng Databases → New Database…; ví dụ CourierManagement_Seed_Test_Setup01.
 3. Mở [01_schema.sql](01_schema.sql), chọn đúng database mới ở thanh công cụ. Dùng cửa sổ không có transaction mở, bỏ vùng bôi đen và Execute/F5 **toàn bộ file**.
 4. Chỉ sau khi schema thành công mới mở [02_sample_data.sql](02_sample_data.sql). Chọn lại đúng database ở tab vừa mở, chạy toàn bộ file.
-5. Mở [tests/b04_sample_data_tests.sql](tests/b04_sample_data_tests.sql), chọn cùng database đã seed, chạy toàn bộ để xác minh dữ liệu.
-6. Kiểm tra thông báo thành công và bảng tổng kết. Có thể Refresh Object Explorer → Tables để xem các bảng dbo; tên/địa chỉ tiếng Việt trong Results phải đủ dấu.
+5. Kiểm tra thông báo thành công, số dòng của 9 bảng và dữ liệu tiếng Việt trong SSMS. Không chạy bộ test B04 cũ trên seed mở rộng.
 
 Các file schema/seed không tự CREATE DATABASE hoặc USE một database cố định. Mỗi tab SSMS có database đích riêng; luôn nhìn lại ô chọn trước khi Execute. Không chạy từng đoạn của transaction/TRY/CATCH.
 
@@ -36,15 +37,15 @@ Schema chỉ chạy trên database mới chưa có bảng dự án. Nếu đã c
 |---|---:|
 | admins | 1 |
 | service_types | 3 |
-| customers | 5 |
-| vehicles | 3 |
-| shippers | 4 |
-| shipments | 0 |
-| assignments | 0 |
-| tracking_logs | 0 |
-| payments | 0 |
+| customers | 25 |
+| vehicles | 12 |
+| shippers | 10 |
+| shipments | 40 |
+| assignments | 22 |
+| tracking_logs | 79 |
+| payments | 10 |
 
-Tài khoản `admin_demo` chỉ lưu hash BCrypt; không đưa mật khẩu rõ vào repository. Đăng nhập ứng dụng bằng dữ liệu SQL chưa triển khai. Hồ sơ/biển số/SĐT là dữ liệu giả lập; email dùng example.com. Có hai email khách hàng NULL, một khách hàng inactive và một shipper chưa có xe; ba xe được gán cho ba shipper khác nhau.
+Tài khoản `admin_demo` chỉ lưu hash BCrypt; không đưa mật khẩu rõ vào repository. Hồ sơ/biển số/SĐT là dữ liệu giả lập; email dùng example.com. Giữ nguyên 5 khách, 3 xe và 4 Shipper đầu tiên của B04; SP1 không có assignment ACTIVE, SP4 chưa có xe.
 
 Cấu hình ba dịch vụ theo D04 (VNĐ, kg):
 
@@ -58,9 +59,9 @@ Seed yêu cầu **cả chín bảng trống**. Toàn bộ INSERT nằm trong m�
 
 Seed **không được thiết kế chạy lặp lại trên database đã có dữ liệu**. Chạy lần hai báo **54003** trước INSERT và không tự cập nhật dữ liệu. Đây là kết quả mong đợi nếu chủ động kiểm tra chạy lần hai; không coi là lỗi của lần cài đầu. Dùng database mới khi cần cài lại, không xóa dữ liệu database hiện có.
 
-### tests/b04_sample_data_tests.sql — xác minh sau seed
+### tests/b04_sample_data_tests.sql — kiểm tra lịch sử cho seed B04 cũ
 
-Bộ kiểm tra chỉ đọc dữ liệu nghiệp vụ, kiểm tra đủ hồ sơ/giá/ngưỡng/Unicode/NULL/FK/CHECK/index và bốn bảng nghiệp vụ trống. Nó dùng biến bảng để tổng hợp kết quả, không tạo bảng/procedure thường trú; có thể chạy lại trên bộ seed chưa bị thay đổi.
+Bộ kiểm tra này chỉ đúng với dữ liệu B04 cũ: 5 khách, 3 xe, 4 Shipper và bốn bảng nghiệp vụ trống. Không chạy trên seed mở rộng; các kết quả bên dưới là kết quả lịch sử B04.
 
 Mong đợi:
 
@@ -84,7 +85,7 @@ SELECT customer_id, name, phone, email, address, is_active, created_at
 FROM dbo.customers ORDER BY customer_id;
 ```
 
-Kết quả: 9 bảng, 71 cột, 0 transaction mở; 5 khách hàng đúng tiếng Việt, 2 email NULL, 1 inactive. Java sẽ đọc bảy cột này qua CustomerDAO.
+Với seed mở rộng: 9 bảng, 71 cột, 25 khách hàng và 0 transaction mở. Java đọc khách hàng qua CustomerDAO.
 
 ## 3. tests/b03_constraints_tests.sql — chạy tách biệt
 
@@ -107,18 +108,17 @@ Có thể chạy lại riêng test B03 khi database B03 vẫn không có dòng d
 
 - Mở file SQL bằng UTF-8 trong SSMS; giữ nguyên tiền tố `N'...'` cho Unicode. Nếu chạy bằng sqlcmd, dùng `-f 65001`. Không chuyển tên tiếng Việt sang VARCHAR để chữa lỗi console.
 - Các DEFAULT dùng thời gian SQL Server; môi trường demo theo UTC+7. Khi cài máy mới, kiểm tra múi giờ server trước khi đánh giá báo cáo theo ngày.
-- 54001: seed đang nhắm database bị chặn. Chọn database B04 mới đúng tên; không gỡ guard để chạy trên database cũ.
+- 54001: seed đang nhắm database bị chặn. Chọn database mới đúng tên; không gỡ guard để chạy trên database cũ.
 - 54002: schema chưa đủ B03. Kiểm tra đã chạy đúng schema trên database mới và đọc thông báo lỗi; không chạy ALTER bổ sung thủ công theo phỏng đoán.
 - 54003: đã có dữ liệu, thường do chạy seed lần hai. Không DROP/DELETE để chạy lại; dùng database mới khi cần kiểm tra cài mới.
 - Bộ test báo sai tên database: kiểm tra prefix B03/B04 và đích đang chọn ở chính tab SSMS.
 - Script từ chối transaction đang mở: dùng cửa sổ query mới, kiểm tra transaction của cửa sổ cũ theo công việc đang thực hiện; không rollback mù transaction khác.
 
-Nếu muốn dùng terminal, sau khi tự tạo database B04 mới và thay tên ví dụ bằng tên của mình, chạy từ thư mục gốc project:
+Nếu muốn dùng terminal, sau khi tự tạo database seed mới và thay tên ví dụ bằng tên của mình, chạy từ thư mục gốc project:
 
 ```powershell
-sqlcmd -S localhost -E -C -d CourierManagement_B04_Test_Setup01 -b -f 65001 -i sql/01_schema.sql
-sqlcmd -S localhost -E -C -d CourierManagement_B04_Test_Setup01 -b -f 65001 -i sql/02_sample_data.sql
-sqlcmd -S localhost -E -C -d CourierManagement_B04_Test_Setup01 -b -f 65001 -i sql/tests/b04_sample_data_tests.sql
+sqlcmd -S localhost -E -C -d CourierManagement_Seed_Test_Setup01 -b -f 65001 -i sql/01_schema.sql
+sqlcmd -S localhost -E -C -d CourierManagement_Seed_Test_Setup01 -b -f 65001 -i sql/02_sample_data.sql
 ```
 
 Chạy lần lượt và chỉ chuyển lệnh sau khi lệnh trước thành công. `-E` là Windows Authentication; `-C` chỉ phù hợp local/lab với chứng chỉ tự ký. Đổi `-S` theo server thực tế; nếu cần ép TCP thì dùng dạng `tcp:host,port`. sqlcmd là công cụ tùy chọn, không thay cho JDBC smoke của Java.
@@ -132,4 +132,4 @@ Chạy lần lượt và chỉ chuyển lệnh sau khi lệnh trước thành c�
 
 Chưa cần file view/stored procedure/trigger tùy chọn để hoàn thành luồng Giai đoạn 2; không tự thêm khi làm theo hướng dẫn này. Không đưa .mdf/.ndf/.ldf, backup .bak/.trn hoặc mật khẩu cá nhân vào Git.
 
-Các kết quả B03/B04 nêu ở đây là kết quả đã kiểm thử trong các báo cáo, không phải bằng chứng một máy thành viên khác đã chạy lại. Lượt cập nhật README chỉ thay tài liệu, không chạy lại DDL/seed hoặc đổi dữ liệu SQL Server.
+Các kết quả B03/B04 cũ nêu ở đây là kết quả lịch sử trong các báo cáo. Seed mở rộng đã được chạy riêng trên database kiểm thử mới; không dùng kết quả B04 cũ làm bằng chứng cho số dòng mới.
