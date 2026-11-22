@@ -2,6 +2,7 @@ package com.courier.service;
 
 import com.courier.config.ConnectionFactory;
 import com.courier.dao.AdminDAO;
+import com.courier.dao.AssignmentDAO;
 import com.courier.dao.PaymentDAO;
 import com.courier.dao.ShipmentDAO;
 import com.courier.model.Shipment;
@@ -21,6 +22,8 @@ public final class PaymentService {
     public static final String SESSION_INVALID = "SESSION_INVALID";
     public static final String NOT_FOUND = "NOT_FOUND";
     public static final String ALREADY_RECORDED = "ALREADY_RECORDED";
+    public static final String STALE_DATA = "STALE_DATA";
+    public static final String CONFLICT = "CONFLICT";
     public static final String OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN";
 
     private static final List<ShipmentStatus> FEE_STATUSES = List.of(
@@ -30,17 +33,25 @@ public final class PaymentService {
 
     private final PaymentDAO payments;
     private final AdminDAO admins;
+    private final AssignmentDAO assignments;
     private final ShipmentDAO shipments;
     private final ConnectionProvider connections;
 
     public PaymentService() {
-        this(new PaymentDAO(), new AdminDAO(), new ShipmentDAO(), ConnectionFactory::getConnection);
+        this(new PaymentDAO(), new AdminDAO(), new AssignmentDAO(), new ShipmentDAO(),
+                ConnectionFactory::getConnection);
     }
 
     PaymentService(PaymentDAO payments, AdminDAO admins, ShipmentDAO shipments,
                    ConnectionProvider connections) {
+        this(payments, admins, new AssignmentDAO(), shipments, connections);
+    }
+
+    PaymentService(PaymentDAO payments, AdminDAO admins, AssignmentDAO assignments,
+                   ShipmentDAO shipments, ConnectionProvider connections) {
         this.payments = Objects.requireNonNull(payments);
         this.admins = Objects.requireNonNull(admins);
+        this.assignments = Objects.requireNonNull(assignments);
         this.shipments = Objects.requireNonNull(shipments);
         this.connections = Objects.requireNonNull(connections);
     }
@@ -52,6 +63,16 @@ public final class PaymentService {
                                  PaymentMethodCode method, String referenceCode, LocalDateTime recordedAt) {
         public boolean alreadyRecorded() { return paymentId != null; }
     }
+    public record CodCollectionCommand(int shipmentId, int expectedDeliveredAssignmentId,
+                                       PaymentMethodCode methodCode, String referenceCode) { }
+    public record CodCollectionResult(int shipmentId, int assignmentId, int paymentId) { }
+    public record CodRow(int shipmentId, String trackingCode, ShipmentStatus status,
+                         BigDecimal codAmount, int deliveredAssignmentCount,
+                         Integer deliveredAssignmentId, String deliveredShipperName,
+                         Integer paymentId, PaymentMethodCode method,
+                         String referenceCode, LocalDateTime recordedAt) {
+        public boolean alreadyCollected() { return paymentId != null; }
+    }
 
     public List<ShippingFeeRow> listShippingFeeRows(AdminSession session)
             throws SQLException, PaymentException {
@@ -61,6 +82,19 @@ public final class PaymentService {
             return payments.listShippingFeeRows(conn).stream()
                     .map(row -> new ShippingFeeRow(row.shipmentId(), row.trackingCode(), row.senderName(),
                             row.status(), row.shippingFee(), row.paymentId(), row.method(),
+                            row.referenceCode(), row.recordedAt()))
+                    .toList();
+        }
+    }
+
+    public List<CodRow> listCodRows(AdminSession session) throws SQLException, PaymentException {
+        requireSession(session);
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            return payments.listCodRows(conn).stream()
+                    .map(row -> new CodRow(row.shipmentId(), row.trackingCode(), row.status(), row.codAmount(),
+                            row.deliveredAssignmentCount(), row.deliveredAssignmentId(),
+                            row.deliveredShipperName(), row.paymentId(), row.method(),
                             row.referenceCode(), row.recordedAt()))
                     .toList();
         }
@@ -125,9 +159,94 @@ public final class PaymentService {
         }
     }
 
+    public CodCollectionResult recordCodCollection(CodCollectionCommand command, AdminSession session)
+            throws SQLException, PaymentException {
+        requireSession(session);
+        if (command == null || command.shipmentId() <= 0 || command.expectedDeliveredAssignmentId() <= 0
+                || command.methodCode() == null) {
+            throw error(VALIDATION_ERROR, "Thông tin xác nhận thu COD chưa hợp lệ.");
+        }
+        PaymentMethod method = methodFor(command.methodCode());
+        final String reference;
+        try {
+            reference = method.validateReference(command.referenceCode());
+        } catch (IllegalArgumentException e) {
+            throw error(VALIDATION_ERROR, e.getMessage());
+        }
+
+        CodCollectionResult saved = null;
+        boolean commitAttempted = false;
+        boolean committed = false;
+        try (Connection conn = connections.open()) {
+            conn.setAutoCommit(false);
+            try {
+                verifyAdmin(conn, session);
+                Shipment shipment = shipments.lockById(conn, command.shipmentId())
+                        .orElseThrow(() -> error(NOT_FOUND, "Không tìm thấy vận đơn."));
+                if (shipment.status() != ShipmentStatus.DA_GIAO) {
+                    throw error(VALIDATION_ERROR, "Chỉ vận đơn đã giao thành công mới được xác nhận thu COD.");
+                }
+                if (shipment.codAmount() == null || shipment.codAmount().signum() <= 0) {
+                    throw error(VALIDATION_ERROR, "COD đã chốt phải lớn hơn 0.");
+                }
+
+                AssignmentDAO.AssignmentHistoryRow deliveredAssignment = requireUniqueDeliveredAssignment(
+                        assignments.findHistoryByShipmentId(conn, command.shipmentId()));
+                if (deliveredAssignment.assignmentId() != command.expectedDeliveredAssignmentId()) {
+                    throw error(STALE_DATA, "Lần phân công đã giao thay đổi. Hãy tải lại dữ liệu rồi thử lại.");
+                }
+                if (payments.existsByShipmentAndType(conn, command.shipmentId(), TransactionType.COD_COLLECTED)) {
+                    throw error(ALREADY_RECORDED, "Vận đơn này đã được ghi nhận thu COD.");
+                }
+                int paymentId = payments.insertCodCollected(conn, shipment.shipmentId(),
+                        deliveredAssignment.assignmentId(), shipment.codAmount(), method.code(),
+                        reference, session.getAdminId());
+                saved = new CodCollectionResult(shipment.shipmentId(), deliveredAssignment.assignmentId(), paymentId);
+                commitAttempted = true;
+                conn.commit();
+                committed = true;
+                return saved;
+            } catch (PaymentException | SQLException | RuntimeException failure) {
+                try { conn.rollback(); }
+                catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                    throw error(OUTCOME_UNKNOWN, "Không xác định được kết quả lưu COD. Hãy tải lại trước khi thao tác tiếp.", failure);
+                }
+                if (isPaymentUniqueConflict(failure)) {
+                    throw error(ALREADY_RECORDED, "Vận đơn này đã được ghi nhận thu COD.", failure);
+                }
+                if (commitAttempted) {
+                    throw error(OUTCOME_UNKNOWN, "Không xác định được kết quả lưu COD. Hãy tải lại trước khi thao tác tiếp.", failure);
+                }
+                throw failure;
+            }
+        } catch (SQLException closeFailure) {
+            if (committed) return saved;
+            throw closeFailure;
+        }
+    }
+
     public static boolean canRecordShippingFee(ShippingFeeRow row) {
         return row != null && !row.alreadyRecorded() && FEE_STATUSES.contains(row.status())
                 && row.shippingFee() != null && row.shippingFee().signum() > 0;
+    }
+
+    public static boolean canRecordCod(CodRow row) {
+        return row != null && !row.alreadyCollected() && row.status() == ShipmentStatus.DA_GIAO
+                && row.codAmount() != null && row.codAmount().signum() > 0
+                && row.deliveredAssignmentCount() == 1 && row.deliveredAssignmentId() != null
+                && row.deliveredShipperName() != null && !row.deliveredShipperName().isBlank();
+    }
+
+    static AssignmentDAO.AssignmentHistoryRow requireUniqueDeliveredAssignment(
+            List<AssignmentDAO.AssignmentHistoryRow> history) throws PaymentException {
+        List<AssignmentDAO.AssignmentHistoryRow> delivered = history.stream()
+                .filter(row -> "COMPLETED".equals(row.status()) && "DELIVERED".equals(row.endReason()))
+                .toList();
+        if (delivered.size() != 1) {
+            throw error(CONFLICT, "Vận đơn phải có đúng một lần phân công đã giao thành công.");
+        }
+        return delivered.getFirst();
     }
 
     private static PaymentMethod methodFor(PaymentMethodCode code) {

@@ -5,6 +5,8 @@ import com.courier.model.enums.ShipmentStatus;
 import com.courier.service.AdminSession;
 import com.courier.service.PaymentService;
 import com.courier.service.PaymentService.FeeReceiptCommand;
+import com.courier.service.PaymentService.CodCollectionCommand;
+import com.courier.service.PaymentService.CodRow;
 import com.courier.service.PaymentService.PaymentException;
 import com.courier.service.PaymentService.ShippingFeeRow;
 import javax.swing.*;
@@ -27,10 +29,14 @@ public final class PaymentPanel extends JPanel {
     private final PaymentService service;
     private final AdminSession session;
     private List<ShippingFeeRow> rows = List.of();
+    private List<CodRow> codRows = List.of();
     private boolean firstLoadStarted;
+    private boolean codFirstLoadStarted;
     private boolean busy;
     private boolean outcomeUnknown;
     private boolean refreshAfterWrite;
+    private boolean refreshCodAfterWrite;
+    private final JTabbedPane tabs = new JTabbedPane();
 
     private final JTextField searchField = new JTextField(18);
     private final JComboBox<PaymentMethodCode> methodBox = new JComboBox<>(PaymentMethodCode.values());
@@ -44,6 +50,19 @@ public final class PaymentPanel extends JPanel {
         @Override public boolean isCellEditable(int row, int column) { return false; }
     };
     private final JTable table = new JTable(model);
+
+    private final JTextField codSearchField = new JTextField(18);
+    private final JComboBox<PaymentMethodCode> codMethodBox = new JComboBox<>(PaymentMethodCode.values());
+    private final JTextField codReferenceField = new JTextField(18);
+    private final JButton codRefreshButton = new JButton("Làm mới");
+    private final JButton codConfirmButton = new JButton("Xác nhận shipper đã thu COD");
+    private final JLabel codDetailLabel = new JLabel("Chọn vận đơn để xem COD đã chốt.");
+    private final JLabel codStatusLabel = new JLabel(" Sẵn sàng");
+    private final DefaultTableModel codModel = new DefaultTableModel(
+            new Object[]{"Mã vận đơn", "Trạng thái", "Shipper giao thành công", "COD đã chốt", "Thu COD", "Ngày ghi nhận"}, 0) {
+        @Override public boolean isCellEditable(int row, int column) { return false; }
+    };
+    private final JTable codTable = new JTable(codModel);
 
     public PaymentPanel(PaymentService service, AdminSession session) {
         this.service = Objects.requireNonNull(service);
@@ -85,8 +104,14 @@ public final class PaymentPanel extends JPanel {
         footer.add(statusLabel, BorderLayout.SOUTH);
         feeTab.add(footer, BorderLayout.SOUTH);
 
-        JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Phí vận chuyển", feeTab);
+        tabs.addTab("Thu COD", buildCodTab());
+        tabs.addChangeListener(event -> {
+            if (tabs.getSelectedIndex() == 1 && !codFirstLoadStarted && session.isValid()) {
+                codFirstLoadStarted = true;
+                refreshCod();
+            }
+        });
         add(tabs, BorderLayout.CENTER);
 
         refreshButton.addActionListener(e -> refresh());
@@ -115,9 +140,56 @@ public final class PaymentPanel extends JPanel {
         updateButtons();
     }
 
+    private JPanel buildCodTab() {
+        JPanel codTab = new JPanel(new BorderLayout(10, 10));
+        codTab.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        JLabel title = new JLabel("XÁC NHẬN COD ĐÃ THU");
+        title.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        JPanel search = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        search.add(new JLabel("Mã vận đơn / shipper:"));
+        search.add(codSearchField);
+        search.add(codRefreshButton);
+        JPanel top = new JPanel(new BorderLayout(0, 10));
+        top.add(title, BorderLayout.NORTH);
+        top.add(search, BorderLayout.SOUTH);
+        codTab.add(top, BorderLayout.NORTH);
+
+        codTable.setRowSorter(new TableRowSorter<>(codModel));
+        codTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        codTable.setRowHeight(26);
+        codTable.getTableHeader().setReorderingAllowed(false);
+        codTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) updateCodSelection();
+        });
+        codTab.add(new JScrollPane(codTable), BorderLayout.CENTER);
+
+        JPanel entry = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        entry.add(codDetailLabel);
+        entry.add(new JLabel("Phương thức:"));
+        entry.add(codMethodBox);
+        entry.add(new JLabel("Mã tham chiếu:"));
+        entry.add(codReferenceField);
+        entry.add(codConfirmButton);
+        JPanel footer = new JPanel(new BorderLayout(0, 6));
+        footer.add(entry, BorderLayout.NORTH);
+        footer.add(codStatusLabel, BorderLayout.SOUTH);
+        codTab.add(footer, BorderLayout.SOUTH);
+
+        codRefreshButton.addActionListener(e -> refreshCod());
+        codConfirmButton.addActionListener(e -> confirmCodCollection());
+        codMethodBox.addActionListener(e -> updateButtons());
+        codMethodBox.setRenderer(methodRenderer());
+        codSearchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filterCodRows(); }
+            @Override public void removeUpdate(DocumentEvent e) { filterCodRows(); }
+            @Override public void changedUpdate(DocumentEvent e) { filterCodRows(); }
+        });
+        return codTab;
+    }
+
     private void refresh() {
         if (busy || !session.isValid()) return;
-        runTask("Đang tải danh sách phí...", () -> service.listShippingFeeRows(session), loaded -> {
+        runTask(statusLabel, "Đang tải danh sách phí...", () -> service.listShippingFeeRows(session), loaded -> {
             outcomeUnknown = false;
             rows = loaded;
             model.setRowCount(0);
@@ -136,9 +208,37 @@ public final class PaymentPanel extends JPanel {
         }, refreshAfterWrite);
     }
 
+    private void refreshCod() {
+        if (busy || !session.isValid()) return;
+        runTask(codStatusLabel, "Đang tải danh sách COD...", () -> service.listCodRows(session), loaded -> {
+            outcomeUnknown = false;
+            codRows = loaded;
+            codModel.setRowCount(0);
+            for (CodRow row : codRows) {
+                codModel.addRow(new Object[]{row.trackingCode(), statusLabel(row.status()),
+                        row.deliveredShipperName() == null ? "Chưa xác định" : row.deliveredShipperName(),
+                        row.codAmount(), row.alreadyCollected() ? "Đã thu" : "Chưa thu",
+                        row.recordedAt() == null ? "" : DATE_TIME.format(row.recordedAt())});
+            }
+            updateCodSelection();
+            codStatusLabel.setText(" " + codRows.size() + " vận đơn");
+            if (refreshCodAfterWrite) {
+                refreshCodAfterWrite = false;
+                JOptionPane.showMessageDialog(this, "Đã lưu khoản thu COD.",
+                        "Thanh toán", JOptionPane.INFORMATION_MESSAGE);
+            }
+        }, refreshCodAfterWrite);
+    }
+
     private void filterRows() {
         if (!(table.getRowSorter() instanceof TableRowSorter<?> sorter)) return;
         String text = searchField.getText().trim();
+        sorter.setRowFilter(text.isEmpty() ? null : RowFilter.regexFilter("(?i)" + java.util.regex.Pattern.quote(text)));
+    }
+
+    private void filterCodRows() {
+        if (!(codTable.getRowSorter() instanceof TableRowSorter<?> sorter)) return;
+        String text = codSearchField.getText().trim();
         sorter.setRowFilter(text.isEmpty() ? null : RowFilter.regexFilter("(?i)" + java.util.regex.Pattern.quote(text)));
     }
 
@@ -146,6 +246,12 @@ public final class PaymentPanel extends JPanel {
         int view = table.getSelectedRow();
         int index = view < 0 ? -1 : table.convertRowIndexToModel(view);
         return index >= 0 && index < rows.size() ? rows.get(index) : null;
+    }
+
+    private CodRow selectedCodRow() {
+        int view = codTable.getSelectedRow();
+        int index = view < 0 ? -1 : codTable.convertRowIndexToModel(view);
+        return index >= 0 && index < codRows.size() ? codRows.get(index) : null;
     }
 
     private void updateSelection() {
@@ -160,15 +266,35 @@ public final class PaymentPanel extends JPanel {
         updateButtons();
     }
 
+    private void updateCodSelection() {
+        CodRow row = selectedCodRow();
+        if (row == null) codDetailLabel.setText("Chọn vận đơn để xem COD đã chốt.");
+        else if (row.alreadyCollected()) codDetailLabel.setText("Vận đơn " + row.trackingCode()
+                + " đã ghi nhận thu COD bằng " + methodLabel(row.method())
+                + (row.referenceCode() == null ? "." : " | Mã tham chiếu: " + row.referenceCode()));
+        else if (!PaymentService.canRecordCod(row)) codDetailLabel.setText("Chưa thể ghi nhận COD cho vận đơn "
+                + row.trackingCode() + ": " + ineligibleCodReason(row));
+        else codDetailLabel.setText("COD vận đơn " + row.trackingCode() + " do "
+                + row.deliveredShipperName() + " thu: " + row.codAmount());
+        updateButtons();
+    }
+
     private void updateButtons() {
         boolean canSave = !busy && !outcomeUnknown && session.isValid()
                 && PaymentService.canRecordShippingFee(selectedRow());
         receiveButton.setEnabled(canSave);
+        codConfirmButton.setEnabled(!busy && !outcomeUnknown && session.isValid()
+                && PaymentService.canRecordCod(selectedCodRow()));
         refreshButton.setEnabled(!busy && session.isValid());
+        codRefreshButton.setEnabled(!busy && session.isValid());
         searchField.setEnabled(!busy && session.isValid());
         table.setEnabled(!busy && session.isValid());
         methodBox.setEnabled(!busy && session.isValid());
         referenceField.setEnabled(!busy && session.isValid());
+        codSearchField.setEnabled(!busy && session.isValid());
+        codTable.setEnabled(!busy && session.isValid());
+        codMethodBox.setEnabled(!busy && session.isValid());
+        codReferenceField.setEnabled(!busy && session.isValid());
     }
 
     private void confirmReceipt() {
@@ -181,17 +307,42 @@ public final class PaymentPanel extends JPanel {
         if (JOptionPane.showConfirmDialog(this, message, "Xác nhận thu phí",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
         FeeReceiptCommand command = new FeeReceiptCommand(row.shipmentId(), method, referenceField.getText());
-        runTask("Đang ghi nhận khoản thu...", () -> service.recordShippingFee(command, session), result -> {
+        runTask(statusLabel, "Đang ghi nhận khoản thu...", () -> service.recordShippingFee(command, session), result -> {
             refreshAfterWrite = true;
             statusLabel.setText(" Đã lưu. Đang làm mới danh sách...");
             refresh();
         }, true);
     }
 
+    private void confirmCodCollection() {
+        CodRow row = selectedCodRow();
+        PaymentMethodCode method = (PaymentMethodCode) codMethodBox.getSelectedItem();
+        if (row == null || method == null || !PaymentService.canRecordCod(row)
+                || row.deliveredAssignmentId() == null) return;
+        String message = "Xác nhận shipper đã thu COD?\n"
+                + "Vận đơn: " + row.trackingCode() + "\nShipper giao thành công: "
+                + row.deliveredShipperName() + "\nSố COD đã chốt: " + row.codAmount()
+                + "\nPhương thức: " + methodLabel(method);
+        if (JOptionPane.showConfirmDialog(this, message, "Xác nhận thu COD",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        CodCollectionCommand command = new CodCollectionCommand(row.shipmentId(),
+                row.deliveredAssignmentId(), method, codReferenceField.getText());
+        runTask(codStatusLabel, "Đang ghi nhận thu COD...", () -> service.recordCodCollection(command, session), result -> {
+            refreshCodAfterWrite = true;
+            codStatusLabel.setText(" Đã lưu. Đang làm mới danh sách...");
+            refreshCod();
+        }, true);
+    }
+
     private <T> void runTask(String message, ThrowingSupplier<T> task,
                              java.util.function.Consumer<T> onSuccess, boolean afterWrite) {
+        runTask(statusLabel, message, task, onSuccess, afterWrite);
+    }
+
+    private <T> void runTask(JLabel taskStatus, String message, ThrowingSupplier<T> task,
+                             java.util.function.Consumer<T> onSuccess, boolean afterWrite) {
         busy = true;
-        statusLabel.setText(" " + message);
+        taskStatus.setText(" " + message);
         updateButtons();
         new SwingWorker<T, Void>() {
             @Override protected T doInBackground() throws Exception { return task.get(); }
@@ -202,9 +353,9 @@ public final class PaymentPanel extends JPanel {
                     onSuccess.accept(get());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    showError(e, afterWrite);
+                    showError(taskStatus, e, afterWrite);
                 } catch (CancellationException | ExecutionException e) {
-                    showError(e instanceof ExecutionException ? e.getCause() : e, afterWrite);
+                    showError(taskStatus, e instanceof ExecutionException ? e.getCause() : e, afterWrite);
                 } finally {
                     updateButtons();
                 }
@@ -212,12 +363,16 @@ public final class PaymentPanel extends JPanel {
         }.execute();
     }
 
-    private void showError(Throwable failure, boolean afterWrite) {
+    private void showError(JLabel taskStatus, Throwable failure, boolean afterWrite) {
         String message;
-        boolean refreshFailedAfterWrite = refreshAfterWrite;
+        boolean codTab = taskStatus == codStatusLabel;
+        boolean refreshFailedAfterWrite = codTab ? refreshCodAfterWrite : refreshAfterWrite;
         if (refreshFailedAfterWrite) {
-            message = "Đã lưu khoản thu phí, nhưng chưa tải lại được danh sách. Bấm Làm mới để kiểm tra; đừng ghi lại khoản này.";
-            refreshAfterWrite = false;
+            message = codTab
+                    ? "Đã lưu khoản thu COD, nhưng chưa tải lại được danh sách. Bấm Làm mới để kiểm tra; đừng ghi lại khoản này."
+                    : "Đã lưu khoản thu phí, nhưng chưa tải lại được danh sách. Bấm Làm mới để kiểm tra; đừng ghi lại khoản này.";
+            if (codTab) refreshCodAfterWrite = false;
+            else refreshAfterWrite = false;
         } else if (failure instanceof PaymentException payment) {
             if (PaymentService.OUTCOME_UNKNOWN.equals(payment.getCode())) outcomeUnknown = true;
             message = payment.getMessage();
@@ -227,10 +382,11 @@ public final class PaymentPanel extends JPanel {
             message = "Không xác định được kết quả ghi. Hãy bấm Làm mới để kiểm tra trước khi thao tác tiếp.";
             outcomeUnknown = true;
         } else {
-            message = "Không thể tải danh sách phí. Vui lòng thử Làm mới.";
+            message = codTab ? "Không thể tải danh sách COD. Vui lòng thử Làm mới."
+                    : "Không thể tải danh sách phí. Vui lòng thử Làm mới.";
         }
         if (afterWrite && !outcomeUnknown && !refreshFailedAfterWrite) message = "Chưa ghi được khoản thu. " + message;
-        statusLabel.setText(" " + message);
+        taskStatus.setText(" " + message);
         JOptionPane.showMessageDialog(this, message, "Thanh toán", JOptionPane.WARNING_MESSAGE);
     }
 
@@ -243,6 +399,17 @@ public final class PaymentPanel extends JPanel {
         };
     }
 
+    private static ListCellRenderer<? super PaymentMethodCode> methodRenderer() {
+        return new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value,
+                    int index, boolean selected, boolean focused) {
+                super.getListCellRendererComponent(list, value, index, selected, focused);
+                if (value instanceof PaymentMethodCode code) setText(methodLabel(code));
+                return this;
+            }
+        };
+    }
+
     private static String ineligibleReason(ShippingFeeRow row) {
         if (row.alreadyRecorded()) return "đã được ghi nhận trước đó";
         if (row.shippingFee() == null || row.shippingFee().signum() <= 0) return "phí đã chốt không lớn hơn 0";
@@ -251,6 +418,16 @@ public final class PaymentPanel extends JPanel {
                     + " không cho phép ghi nhận";
             default -> "dữ liệu vận đơn cần được tải lại";
         };
+    }
+
+    private static String ineligibleCodReason(CodRow row) {
+        if (row.alreadyCollected()) return "đã được ghi nhận trước đó";
+        if (row.status() != ShipmentStatus.DA_GIAO) return "trạng thái chưa phải Đã giao";
+        if (row.codAmount() == null || row.codAmount().signum() <= 0) return "COD đã chốt không lớn hơn 0";
+        if (row.deliveredAssignmentCount() == 0) return "không có lần phân công giao thành công";
+        if (row.deliveredAssignmentCount() != 1 || row.deliveredAssignmentId() == null)
+            return "dữ liệu có nhiều lần giao thành công, cần kiểm tra";
+        return "dữ liệu vận đơn cần được tải lại";
     }
 
     private static String statusLabel(ShipmentStatus status) {
