@@ -24,6 +24,14 @@ public final class PaymentDAO {
         public boolean alreadyRecorded() { return paymentId != null; }
     }
 
+    public record CodRow(int shipmentId, String trackingCode, ShipmentStatus status,
+                         BigDecimal codAmount, int deliveredAssignmentCount,
+                         Integer deliveredAssignmentId, String deliveredShipperName,
+                         Integer paymentId, PaymentMethodCode method,
+                         String referenceCode, LocalDateTime recordedAt) {
+        public boolean alreadyCollected() { return paymentId != null; }
+    }
+
     /** One row per shipment; only the SHIPPING_FEE payment is joined. */
     public List<ShippingFeeRow> listShippingFeeRows(Connection conn) throws SQLException {
         String sql = """
@@ -52,6 +60,52 @@ public final class PaymentDAO {
             return List.copyOf(rows);
         } catch (SQLException e) {
             throw new SQLException("Cannot read shipping fee rows from SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+    }
+
+    /** One row per shipment; exposes a delivered assignment only when exactly one exists. */
+    public List<CodRow> listCodRows(Connection conn) throws SQLException {
+        String sql = """
+                WITH delivered AS (
+                    SELECT a.shipment_id, COUNT(*) AS delivered_count,
+                           MIN(a.assignment_id) AS assignment_id, MIN(sp.name) AS shipper_name
+                    FROM dbo.assignments AS a
+                    JOIN dbo.shippers AS sp ON sp.shipper_id = a.shipper_id
+                    WHERE a.status = 'COMPLETED' AND a.end_reason = 'DELIVERED'
+                    GROUP BY a.shipment_id
+                )
+                SELECT s.shipment_id, s.tracking_code, s.status, s.cod_amount,
+                       COALESCE(d.delivered_count, 0) AS delivered_count,
+                       CASE WHEN d.delivered_count = 1 THEN d.assignment_id END AS delivered_assignment_id,
+                       CASE WHEN d.delivered_count = 1 THEN d.shipper_name END AS delivered_shipper_name,
+                       p.payment_id, p.payment_method, p.reference_code, p.recorded_at
+                FROM dbo.shipments AS s
+                LEFT JOIN delivered AS d ON d.shipment_id = s.shipment_id
+                LEFT JOIN dbo.payments AS p
+                  ON p.shipment_id = s.shipment_id AND p.transaction_type = 'COD_COLLECTED'
+                ORDER BY s.created_at DESC, s.shipment_id DESC
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql);
+             ResultSet result = statement.executeQuery()) {
+            List<CodRow> rows = new ArrayList<>();
+            while (result.next()) {
+                int deliveredId = result.getInt("delivered_assignment_id");
+                Integer assignmentId = result.wasNull() ? null : deliveredId;
+                int paymentId = result.getInt("payment_id");
+                Integer existingPaymentId = result.wasNull() ? null : paymentId;
+                String method = result.getString("payment_method");
+                Timestamp recorded = result.getTimestamp("recorded_at");
+                rows.add(new CodRow(result.getInt("shipment_id"), result.getString("tracking_code"),
+                        ShipmentStatus.valueOf(result.getString("status")), result.getBigDecimal("cod_amount"),
+                        result.getInt("delivered_count"), assignmentId,
+                        result.getNString("delivered_shipper_name"), existingPaymentId,
+                        method == null ? null : PaymentMethodCode.valueOf(method),
+                        result.getNString("reference_code"), recorded == null ? null : recorded.toLocalDateTime()));
+            }
+            return List.copyOf(rows);
+        } catch (SQLException e) {
+            throw new SQLException("Cannot read COD collection rows from SQL Server.",
                     e.getSQLState(), e.getErrorCode(), e);
         }
     }
@@ -89,6 +143,34 @@ public final class PaymentDAO {
             }
         } catch (SQLException e) {
             throw new SQLException("Cannot record the shipping fee in SQL Server.",
+                    e.getSQLState(), e.getErrorCode(), e);
+        }
+        throw new SQLException("Payment insert returned no ID.", "HY000");
+    }
+
+    public int insertCodCollected(Connection conn, int shipmentId, int assignmentId, BigDecimal amount,
+                                  PaymentMethodCode method, String referenceCode, int adminId)
+            throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Payment insert requires a transaction.", "25000");
+        String sql = """
+                INSERT INTO dbo.payments
+                    (shipment_id, assignment_id, transaction_type, amount, payment_method, reference_code, admin_id)
+                OUTPUT INSERTED.payment_id
+                VALUES (?, ?, 'COD_COLLECTED', ?, ?, ?, ?)
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setInt(2, assignmentId);
+            statement.setBigDecimal(3, amount);
+            statement.setString(4, method.name());
+            if (referenceCode == null) statement.setNull(5, Types.NVARCHAR);
+            else statement.setNString(5, referenceCode);
+            statement.setInt(6, adminId);
+            try (ResultSet result = statement.executeQuery()) {
+                if (result.next()) return result.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new SQLException("Cannot record COD collection in SQL Server.",
                     e.getSQLState(), e.getErrorCode(), e);
         }
         throw new SQLException("Payment insert returned no ID.", "HY000");
