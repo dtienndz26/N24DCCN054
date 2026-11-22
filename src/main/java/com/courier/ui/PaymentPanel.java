@@ -21,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 
 /** P01 fee receipt screen. All JDBC work runs off the Swing event thread. */
@@ -28,12 +29,15 @@ public final class PaymentPanel extends JPanel {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private final PaymentService service;
     private final AdminSession session;
+    private final Callable<List<ShippingFeeRow>> feeRowsLoader;
+    private final Callable<List<CodRow>> codRowsLoader;
     private List<ShippingFeeRow> rows = List.of();
     private List<CodRow> codRows = List.of();
     private boolean firstLoadStarted;
     private boolean codFirstLoadStarted;
     private boolean busy;
-    private boolean outcomeUnknown;
+    private boolean feeOutcomeUnknown;
+    private boolean codOutcomeUnknown;
     private boolean refreshAfterWrite;
     private boolean refreshCodAfterWrite;
     private final JTabbedPane tabs = new JTabbedPane();
@@ -65,8 +69,17 @@ public final class PaymentPanel extends JPanel {
     private final JTable codTable = new JTable(codModel);
 
     public PaymentPanel(PaymentService service, AdminSession session) {
+        this(service, session, () -> service.listShippingFeeRows(session),
+                () -> service.listCodRows(session));
+    }
+
+    PaymentPanel(PaymentService service, AdminSession session,
+                 Callable<List<ShippingFeeRow>> feeRowsLoader,
+                 Callable<List<CodRow>> codRowsLoader) {
         this.service = Objects.requireNonNull(service);
         this.session = Objects.requireNonNull(session);
+        this.feeRowsLoader = Objects.requireNonNull(feeRowsLoader);
+        this.codRowsLoader = Objects.requireNonNull(codRowsLoader);
         setLayout(new BorderLayout(10, 10));
         setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
 
@@ -108,7 +121,6 @@ public final class PaymentPanel extends JPanel {
         tabs.addTab("Thu COD", buildCodTab());
         tabs.addChangeListener(event -> {
             if (tabs.getSelectedIndex() == 1 && !codFirstLoadStarted && session.isValid()) {
-                codFirstLoadStarted = true;
                 refreshCod();
             }
         });
@@ -163,13 +175,15 @@ public final class PaymentPanel extends JPanel {
         });
         codTab.add(new JScrollPane(codTable), BorderLayout.CENTER);
 
-        JPanel entry = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        entry.add(codDetailLabel);
-        entry.add(new JLabel("Phương thức:"));
-        entry.add(codMethodBox);
-        entry.add(new JLabel("Mã tham chiếu:"));
-        entry.add(codReferenceField);
-        entry.add(codConfirmButton);
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        controls.add(new JLabel("Phương thức:"));
+        controls.add(codMethodBox);
+        controls.add(new JLabel("Mã tham chiếu:"));
+        controls.add(codReferenceField);
+        controls.add(codConfirmButton);
+        JPanel entry = new JPanel(new BorderLayout(0, 4));
+        entry.add(codDetailLabel, BorderLayout.NORTH);
+        entry.add(controls, BorderLayout.SOUTH);
         JPanel footer = new JPanel(new BorderLayout(0, 6));
         footer.add(entry, BorderLayout.NORTH);
         footer.add(codStatusLabel, BorderLayout.SOUTH);
@@ -189,8 +203,8 @@ public final class PaymentPanel extends JPanel {
 
     private void refresh() {
         if (busy || !session.isValid()) return;
-        runTask(statusLabel, "Đang tải danh sách phí...", () -> service.listShippingFeeRows(session), loaded -> {
-            outcomeUnknown = false;
+        runTask(statusLabel, "Đang tải danh sách phí...", feeRowsLoader::call, loaded -> {
+            feeOutcomeUnknown = false;
             rows = loaded;
             model.setRowCount(0);
             for (ShippingFeeRow row : rows) {
@@ -210,8 +224,9 @@ public final class PaymentPanel extends JPanel {
 
     private void refreshCod() {
         if (busy || !session.isValid()) return;
-        runTask(codStatusLabel, "Đang tải danh sách COD...", () -> service.listCodRows(session), loaded -> {
-            outcomeUnknown = false;
+        codFirstLoadStarted = true;
+        runTask(codStatusLabel, "Đang tải danh sách COD...", codRowsLoader::call, loaded -> {
+            codOutcomeUnknown = false;
             codRows = loaded;
             codModel.setRowCount(0);
             for (CodRow row : codRows) {
@@ -280,10 +295,10 @@ public final class PaymentPanel extends JPanel {
     }
 
     private void updateButtons() {
-        boolean canSave = !busy && !outcomeUnknown && session.isValid()
+        boolean canSave = !busy && !feeOutcomeUnknown && !codOutcomeUnknown && session.isValid()
                 && PaymentService.canRecordShippingFee(selectedRow());
         receiveButton.setEnabled(canSave);
-        codConfirmButton.setEnabled(!busy && !outcomeUnknown && session.isValid()
+        codConfirmButton.setEnabled(!busy && !feeOutcomeUnknown && !codOutcomeUnknown && session.isValid()
                 && PaymentService.canRecordCod(selectedCodRow()));
         refreshButton.setEnabled(!busy && session.isValid());
         codRefreshButton.setEnabled(!busy && session.isValid());
@@ -358,6 +373,8 @@ public final class PaymentPanel extends JPanel {
                     showError(taskStatus, e instanceof ExecutionException ? e.getCause() : e, afterWrite);
                 } finally {
                     updateButtons();
+                    if (!busy && !codFirstLoadStarted && tabs.getSelectedIndex() == 1
+                            && session.isValid()) refreshCod();
                 }
             }
         }.execute();
@@ -374,18 +391,23 @@ public final class PaymentPanel extends JPanel {
             if (codTab) refreshCodAfterWrite = false;
             else refreshAfterWrite = false;
         } else if (failure instanceof PaymentException payment) {
-            if (PaymentService.OUTCOME_UNKNOWN.equals(payment.getCode())) outcomeUnknown = true;
+            if (PaymentService.OUTCOME_UNKNOWN.equals(payment.getCode())) {
+                if (codTab) codOutcomeUnknown = true;
+                else feeOutcomeUnknown = true;
+            }
             message = payment.getMessage();
         } else if (failure instanceof SQLException) {
             message = "Không thể truy cập SQL Server. Kiểm tra kết nối rồi bấm Làm mới.";
         } else if (afterWrite) {
             message = "Không xác định được kết quả ghi. Hãy bấm Làm mới để kiểm tra trước khi thao tác tiếp.";
-            outcomeUnknown = true;
+            if (codTab) codOutcomeUnknown = true;
+            else feeOutcomeUnknown = true;
         } else {
             message = codTab ? "Không thể tải danh sách COD. Vui lòng thử Làm mới."
                     : "Không thể tải danh sách phí. Vui lòng thử Làm mới.";
         }
-        if (afterWrite && !outcomeUnknown && !refreshFailedAfterWrite) message = "Chưa ghi được khoản thu. " + message;
+        if (afterWrite && !feeOutcomeUnknown && !codOutcomeUnknown && !refreshFailedAfterWrite)
+            message = "Chưa ghi được khoản thu. " + message;
         taskStatus.setText(" " + message);
         JOptionPane.showMessageDialog(this, message, "Thanh toán", JOptionPane.WARNING_MESSAGE);
     }
