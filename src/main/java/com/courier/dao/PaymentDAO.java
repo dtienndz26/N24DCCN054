@@ -14,6 +14,7 @@ import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /** Payment queries and writes; the caller owns the Connection and its transaction. */
 public final class PaymentDAO {
@@ -30,6 +31,124 @@ public final class PaymentDAO {
                          Integer paymentId, PaymentMethodCode method,
                          String referenceCode, LocalDateTime recordedAt) {
         public boolean alreadyCollected() { return paymentId != null; }
+    }
+
+    public record PendingRemittanceRow(int shipmentId, String trackingCode, int collectedPaymentId,
+                                       int assignmentId, int shipperId, String shipperName,
+                                       BigDecimal amount, LocalDateTime collectedAt) { }
+
+    public record CollectedPayment(int paymentId, int assignmentId, int assignmentShipmentId,
+                                   int shipperId, BigDecimal amount, String assignmentStatus,
+                                   String endReason) { }
+
+    public record InsertedPayment(int paymentId, LocalDateTime recordedAt) { }
+    public record StoredCodPayment(int paymentId, int assignmentId, BigDecimal amount) { }
+
+    /** Eligible candidates only; the writer rechecks every condition after locking shipments. */
+    public List<PendingRemittanceRow> listPendingRemittance(Connection conn, Integer shipperId)
+            throws SQLException {
+        String sql = """
+                SELECT s.shipment_id, s.tracking_code, c.payment_id, c.assignment_id,
+                       a.shipper_id, sp.name AS shipper_name, c.amount, c.recorded_at
+                FROM dbo.payments AS c
+                JOIN dbo.shipments AS s ON s.shipment_id = c.shipment_id
+                JOIN dbo.assignments AS a ON a.assignment_id = c.assignment_id
+                    AND a.shipment_id = s.shipment_id
+                JOIN dbo.shippers AS sp ON sp.shipper_id = a.shipper_id
+                WHERE c.transaction_type = 'COD_COLLECTED' AND s.status = 'DA_GIAO'
+                  AND s.cod_amount = c.amount AND c.amount > 0
+                  AND a.status = 'COMPLETED' AND a.end_reason = 'DELIVERED'
+                  AND (SELECT COUNT(*) FROM dbo.assignments AS delivered
+                       WHERE delivered.shipment_id = s.shipment_id
+                         AND delivered.status = 'COMPLETED'
+                         AND delivered.end_reason = 'DELIVERED') = 1
+                  AND NOT EXISTS (SELECT 1 FROM dbo.payments AS r
+                                  WHERE r.shipment_id = s.shipment_id
+                                    AND r.transaction_type = 'COD_REMITTED')
+                  AND (? IS NULL OR a.shipper_id = ?)
+                ORDER BY a.shipper_id, c.recorded_at, s.shipment_id
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            if (shipperId == null) {
+                statement.setNull(1, Types.INTEGER);
+                statement.setNull(2, Types.INTEGER);
+            } else {
+                statement.setInt(1, shipperId);
+                statement.setInt(2, shipperId);
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                List<PendingRemittanceRow> rows = new ArrayList<>();
+                while (result.next()) {
+                    rows.add(new PendingRemittanceRow(result.getInt("shipment_id"),
+                            result.getString("tracking_code"), result.getInt("payment_id"),
+                            result.getInt("assignment_id"), result.getInt("shipper_id"),
+                            result.getNString("shipper_name"), result.getBigDecimal("amount"),
+                            result.getTimestamp("recorded_at").toLocalDateTime()));
+                }
+                return List.copyOf(rows);
+            }
+        }
+    }
+
+    public Optional<CollectedPayment> findCollectedForRemittance(Connection conn, int shipmentId)
+            throws SQLException {
+        String sql = """
+                SELECT c.payment_id, c.assignment_id, a.shipment_id AS assignment_shipment_id,
+                       a.shipper_id, c.amount, a.status AS assignment_status, a.end_reason
+                FROM dbo.payments AS c WITH (UPDLOCK, HOLDLOCK)
+                JOIN dbo.assignments AS a ON a.assignment_id = c.assignment_id
+                WHERE c.shipment_id = ? AND c.transaction_type = 'COD_COLLECTED'
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) return Optional.empty();
+                return Optional.of(new CollectedPayment(result.getInt("payment_id"),
+                        result.getInt("assignment_id"), result.getInt("assignment_shipment_id"),
+                        result.getInt("shipper_id"), result.getBigDecimal("amount"),
+                        result.getString("assignment_status"), result.getString("end_reason")));
+            }
+        }
+    }
+
+    public Optional<StoredCodPayment> findCodPayment(Connection conn, int shipmentId, TransactionType type)
+            throws SQLException {
+        String sql = "SELECT payment_id, assignment_id, amount FROM dbo.payments "
+                + "WHERE shipment_id = ? AND transaction_type = ?";
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setString(2, type.name());
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(new StoredCodPayment(result.getInt("payment_id"),
+                        result.getInt("assignment_id"), result.getBigDecimal("amount"))) : Optional.empty();
+            }
+        }
+    }
+
+    public InsertedPayment insertCodRemitted(Connection conn, int shipmentId, int assignmentId,
+                                              BigDecimal amount, PaymentMethodCode method,
+                                              String referenceCode, int adminId) throws SQLException {
+        if (conn.getAutoCommit()) throw new SQLException("Payment insert requires a transaction.", "25000");
+        String sql = """
+                INSERT INTO dbo.payments
+                    (shipment_id, assignment_id, transaction_type, amount, payment_method, reference_code, admin_id)
+                OUTPUT INSERTED.payment_id, INSERTED.recorded_at
+                VALUES (?, ?, 'COD_REMITTED', ?, ?, ?, ?)
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, shipmentId);
+            statement.setInt(2, assignmentId);
+            statement.setBigDecimal(3, amount);
+            statement.setString(4, method.name());
+            if (referenceCode == null) statement.setNull(5, Types.NVARCHAR);
+            else statement.setNString(5, referenceCode);
+            statement.setInt(6, adminId);
+            try (ResultSet result = statement.executeQuery()) {
+                if (result.next()) return new InsertedPayment(result.getInt(1),
+                        result.getTimestamp(2).toLocalDateTime());
+            }
+        }
+        throw new SQLException("Payment insert returned no ID.", "HY000");
     }
 
     /** One row per shipment; only the SHIPPING_FEE payment is joined. */
