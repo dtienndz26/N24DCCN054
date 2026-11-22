@@ -13,6 +13,9 @@ import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 
@@ -72,6 +75,171 @@ public final class PaymentService {
                          Integer paymentId, PaymentMethodCode method,
                          String referenceCode, LocalDateTime recordedAt) {
         public boolean alreadyCollected() { return paymentId != null; }
+    }
+
+    public record RemittanceItem(int shipmentId, int expectedCollectedPaymentId) { }
+    public record CodRemittanceBatchCommand(int shipperId, List<RemittanceItem> items,
+                                            PaymentMethodCode methodCode, String referenceCode) { }
+    public record RemittanceReceipt(int paymentId, int shipmentId, LocalDateTime recordedAt) { }
+    public record BatchReceiptView(int shipperId, PaymentMethodCode method,
+                                   BigDecimal total, List<RemittanceReceipt> receipts) { }
+    public record PendingRemittanceRow(int shipmentId, String trackingCode, int collectedPaymentId,
+                                       int assignmentId, int shipperId, String shipperName,
+                                       BigDecimal amount, LocalDateTime collectedAt) { }
+    public enum RemittanceOutcome { APPLIED, NOT_APPLIED }
+
+    /** Read-only reconciliation after an uncertain commit; never repeats the write. */
+    public RemittanceOutcome reconcileCodRemittance(List<RemittanceItem> items, AdminSession session)
+            throws SQLException, PaymentException {
+        requireSession(session);
+        if (items == null || items.isEmpty()) throw error(VALIDATION_ERROR, "Không có vận đơn để đối chiếu.");
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            int applied = 0;
+            HashSet<Integer> seen = new HashSet<>();
+            for (RemittanceItem item : items) {
+                if (item == null || item.shipmentId() <= 0 || item.expectedCollectedPaymentId() <= 0
+                        || !seen.add(item.shipmentId())) throw error(VALIDATION_ERROR, "Danh sách đối chiếu không hợp lệ.");
+                PaymentDAO.StoredCodPayment collected = payments.findCodPayment(conn, item.shipmentId(), TransactionType.COD_COLLECTED)
+                        .orElseThrow(() -> error(CONFLICT, "Không tìm thấy khoản COD đã thu để đối chiếu."));
+                if (collected.paymentId() != item.expectedCollectedPaymentId()) {
+                    throw error(STALE_DATA, "Khoản thu COD đã thay đổi; cần kiểm tra thủ công.");
+                }
+                var remitted = payments.findCodPayment(conn, item.shipmentId(), TransactionType.COD_REMITTED);
+                if (remitted.isPresent()) {
+                    PaymentDAO.StoredCodPayment row = remitted.get();
+                    if (row.assignmentId() != collected.assignmentId()
+                            || row.amount().compareTo(collected.amount()) != 0) {
+                        throw error(CONFLICT, "Khoản nộp COD không khớp lần thu; cần kiểm tra thủ công.");
+                    }
+                    applied++;
+                }
+            }
+            if (applied == items.size()) return RemittanceOutcome.APPLIED;
+            if (applied == 0) return RemittanceOutcome.NOT_APPLIED;
+            throw error(CONFLICT, "Kết quả lô nộp COD không nhất quán; cần kiểm tra thủ công.");
+        }
+    }
+
+    public List<PendingRemittanceRow> listCodPendingRemittance(Integer shipperId, AdminSession session)
+            throws SQLException, PaymentException {
+        requireSession(session);
+        if (shipperId != null && shipperId <= 0) throw error(VALIDATION_ERROR, "Shipper không hợp lệ.");
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            return payments.listPendingRemittance(conn, shipperId).stream()
+                    .map(row -> new PendingRemittanceRow(row.shipmentId(), row.trackingCode(),
+                            row.collectedPaymentId(), row.assignmentId(), row.shipperId(),
+                            row.shipperName(), row.amount(), row.collectedAt()))
+                    .toList();
+        }
+    }
+
+    public BatchReceiptView recordCodRemittanceBatch(CodRemittanceBatchCommand command,
+                                                      AdminSession session)
+            throws SQLException, PaymentException {
+        requireSession(session);
+        if (command == null || command.shipperId() <= 0 || command.methodCode() == null
+                || command.items() == null || command.items().isEmpty()) {
+            throw error(VALIDATION_ERROR, "Chọn ít nhất một vận đơn và một shipper hợp lệ.");
+        }
+        List<RemittanceItem> items = new ArrayList<>(command.items());
+        HashSet<Integer> seen = new HashSet<>();
+        for (RemittanceItem item : items) {
+            if (item == null || item.shipmentId() <= 0 || item.expectedCollectedPaymentId() <= 0
+                    || !seen.add(item.shipmentId())) {
+                throw error(VALIDATION_ERROR, "Danh sách vận đơn nộp COD không hợp lệ hoặc bị trùng.");
+            }
+        }
+        items.sort(Comparator.comparingInt(RemittanceItem::shipmentId));
+        final PaymentMethod method = methodFor(command.methodCode());
+        final String reference;
+        try {
+            reference = method.validateReference(command.referenceCode());
+        } catch (IllegalArgumentException e) {
+            throw error(VALIDATION_ERROR, e.getMessage());
+        }
+
+        BatchReceiptView saved = null;
+        boolean commitAttempted = false;
+        boolean committed = false;
+        try (Connection conn = connections.open()) {
+            conn.setAutoCommit(false);
+            try {
+                verifyAdmin(conn, session);
+                // Acquire every shipment lock before any payment read or INSERT.
+                List<Shipment> locked = new ArrayList<>(items.size());
+                for (RemittanceItem item : items) {
+                    locked.add(shipments.lockById(conn, item.shipmentId())
+                            .orElseThrow(() -> error(NOT_FOUND, "Không tìm thấy vận đơn.")));
+                }
+                List<PaymentDAO.CollectedPayment> collected = new ArrayList<>(items.size());
+                for (int i = 0; i < items.size(); i++) {
+                    RemittanceItem item = items.get(i);
+                    Shipment shipment = locked.get(i);
+                    if (shipment.status() != ShipmentStatus.DA_GIAO || shipment.codAmount() == null
+                            || shipment.codAmount().signum() <= 0) {
+                        throw error(VALIDATION_ERROR, "Vận đơn chưa giao thành công hoặc không có COD.");
+                    }
+                    PaymentDAO.CollectedPayment payment = payments
+                            .findCollectedForRemittance(conn, item.shipmentId())
+                            .orElseThrow(() -> error(CONFLICT, "Vận đơn chưa được ghi nhận thu COD."));
+                    if (payment.paymentId() != item.expectedCollectedPaymentId()) {
+                        throw error(STALE_DATA, "Khoản thu COD đã thay đổi. Hãy tải lại danh sách.");
+                    }
+                    if (payment.assignmentShipmentId() != item.shipmentId()
+                            || payment.shipperId() != command.shipperId()
+                            || !"COMPLETED".equals(payment.assignmentStatus())
+                            || !"DELIVERED".equals(payment.endReason())
+                            || payment.amount() == null || payment.amount().signum() <= 0
+                            || payment.amount().compareTo(shipment.codAmount()) != 0) {
+                        throw error(CONFLICT, "Dữ liệu COD hoặc lần giao thành công không khớp.");
+                    }
+                    AssignmentDAO.AssignmentHistoryRow delivered = requireUniqueDeliveredAssignment(
+                            assignments.findHistoryByShipmentId(conn, item.shipmentId()));
+                    if (delivered.assignmentId() != payment.assignmentId()) {
+                        throw error(CONFLICT, "Khoản thu COD không gắn với lần giao thành công.");
+                    }
+                    if (payments.existsByShipmentAndType(conn, item.shipmentId(), TransactionType.COD_REMITTED)) {
+                        throw error(ALREADY_RECORDED, "Vận đơn đã được ghi nhận nộp COD.");
+                    }
+                    collected.add(payment);
+                }
+                List<RemittanceReceipt> receipts = new ArrayList<>(items.size());
+                BigDecimal total = BigDecimal.ZERO;
+                for (int i = 0; i < items.size(); i++) {
+                    RemittanceItem item = items.get(i);
+                    PaymentDAO.CollectedPayment payment = collected.get(i);
+                    PaymentDAO.InsertedPayment inserted = payments.insertCodRemitted(conn,
+                            item.shipmentId(), payment.assignmentId(), payment.amount(),
+                            method.code(), reference, session.getAdminId());
+                    receipts.add(new RemittanceReceipt(inserted.paymentId(), item.shipmentId(),
+                            inserted.recordedAt()));
+                    total = total.add(payment.amount());
+                }
+                saved = new BatchReceiptView(command.shipperId(), method.code(), total, List.copyOf(receipts));
+                commitAttempted = true;
+                conn.commit();
+                committed = true;
+                return saved;
+            } catch (PaymentException | SQLException | RuntimeException failure) {
+                try { conn.rollback(); }
+                catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                    throw error(OUTCOME_UNKNOWN, "Không xác định được kết quả nộp COD. Hãy tải lại trước khi thao tác tiếp.", failure);
+                }
+                if (isPaymentUniqueConflict(failure)) {
+                    throw error(ALREADY_RECORDED, "Một vận đơn đã được ghi nhận nộp COD.", failure);
+                }
+                if (commitAttempted) {
+                    throw error(OUTCOME_UNKNOWN, "Không xác định được kết quả nộp COD. Hãy tải lại trước khi thao tác tiếp.", failure);
+                }
+                throw failure;
+            }
+        } catch (SQLException closeFailure) {
+            if (committed) return saved;
+            throw closeFailure;
+        }
     }
 
     public List<ShippingFeeRow> listShippingFeeRows(AdminSession session)
@@ -255,6 +423,13 @@ public final class PaymentService {
             case BANK_TRANSFER -> new BankTransferPayment();
             case E_WALLET -> new EWalletPayment();
         };
+    }
+
+    public static String validateReference(PaymentMethodCode code, String referenceCode)
+            throws PaymentException {
+        if (code == null) throw error(VALIDATION_ERROR, "Chọn phương thức thanh toán.");
+        try { return methodFor(code).validateReference(referenceCode); }
+        catch (IllegalArgumentException e) { throw error(VALIDATION_ERROR, e.getMessage()); }
     }
 
     private static boolean isPaymentUniqueConflict(Throwable failure) {

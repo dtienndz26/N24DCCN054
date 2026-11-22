@@ -9,6 +9,9 @@ import com.courier.service.PaymentService.CodCollectionCommand;
 import com.courier.service.PaymentService.CodRow;
 import com.courier.service.PaymentService.PaymentException;
 import com.courier.service.PaymentService.ShippingFeeRow;
+import com.courier.service.PaymentService.PendingRemittanceRow;
+import com.courier.service.PaymentService.RemittanceItem;
+import com.courier.service.PaymentService.CodRemittanceBatchCommand;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -19,6 +22,9 @@ import java.awt.event.HierarchyEvent;
 import java.sql.SQLException;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Callable;
@@ -31,15 +37,22 @@ public final class PaymentPanel extends JPanel {
     private final AdminSession session;
     private final Callable<List<ShippingFeeRow>> feeRowsLoader;
     private final Callable<List<CodRow>> codRowsLoader;
+    private final Callable<List<PendingRemittanceRow>> remittanceRowsLoader;
+    private final RemittanceOutcomeReader remittanceOutcomeReader;
     private List<ShippingFeeRow> rows = List.of();
     private List<CodRow> codRows = List.of();
     private boolean firstLoadStarted;
     private boolean codFirstLoadStarted;
+    private boolean remittanceFirstLoadStarted;
     private boolean busy;
     private boolean feeOutcomeUnknown;
     private boolean codOutcomeUnknown;
+    private boolean remittanceOutcomeUnknown;
     private boolean refreshAfterWrite;
     private boolean refreshCodAfterWrite;
+    private boolean refreshRemittanceAfterWrite;
+    private List<RemittanceItem> uncertainRemittanceItems = List.of();
+    private List<PendingRemittanceRow> remittanceRows = List.of();
     private final JTabbedPane tabs = new JTabbedPane();
 
     private final JTextField searchField = new JTextField(18);
@@ -68,18 +81,53 @@ public final class PaymentPanel extends JPanel {
     };
     private final JTable codTable = new JTable(codModel);
 
+    private record ShipperChoice(int id, String name) {
+        @Override public String toString() { return name + " (SP" + id + ")"; }
+    }
+    private final JComboBox<ShipperChoice> remittanceShipper = new JComboBox<>();
+    private final JTextField remittanceSearch = new JTextField(16);
+    private final JButton remittanceRefresh = new JButton("Làm mới");
+    private final JComboBox<PaymentMethodCode> remittanceMethod = new JComboBox<>(PaymentMethodCode.values());
+    private final JTextField remittanceReference = new JTextField(16);
+    private final JButton remittanceConfirm = new JButton("Xác nhận COD đã nộp");
+    private final JLabel remittanceTotal = new JLabel("Đã chọn: 0 đơn | Tổng COD: 0 đ");
+    private final JLabel remittanceStatus = new JLabel(" Sẵn sàng");
+    private final DefaultTableModel remittanceModel = new DefaultTableModel(
+            new Object[]{"Chọn", "Mã vận đơn", "Shipper đã giao", "COD đã thu", "Ngày thu", "Nộp COD"}, 0) {
+        @Override public Class<?> getColumnClass(int column) { return column == 0 ? Boolean.class : Object.class; }
+        @Override public boolean isCellEditable(int row, int column) { return column == 0 && !busy && !remittanceOutcomeUnknown; }
+    };
+    private final JTable remittanceTable = new JTable(remittanceModel);
+
     public PaymentPanel(PaymentService service, AdminSession session) {
         this(service, session, () -> service.listShippingFeeRows(session),
-                () -> service.listCodRows(session));
+                () -> service.listCodRows(session), () -> service.listCodPendingRemittance(null, session),
+                items -> service.reconcileCodRemittance(items, session));
     }
 
     PaymentPanel(PaymentService service, AdminSession session,
                  Callable<List<ShippingFeeRow>> feeRowsLoader,
                  Callable<List<CodRow>> codRowsLoader) {
+        this(service, session, feeRowsLoader, codRowsLoader,
+                () -> service.listCodPendingRemittance(null, session),
+                items -> service.reconcileCodRemittance(items, session));
+    }
+
+    @FunctionalInterface interface RemittanceOutcomeReader {
+        PaymentService.RemittanceOutcome read(List<RemittanceItem> items) throws Exception;
+    }
+
+    PaymentPanel(PaymentService service, AdminSession session,
+                 Callable<List<ShippingFeeRow>> feeRowsLoader,
+                 Callable<List<CodRow>> codRowsLoader,
+                 Callable<List<PendingRemittanceRow>> remittanceRowsLoader,
+                 RemittanceOutcomeReader remittanceOutcomeReader) {
         this.service = Objects.requireNonNull(service);
         this.session = Objects.requireNonNull(session);
         this.feeRowsLoader = Objects.requireNonNull(feeRowsLoader);
         this.codRowsLoader = Objects.requireNonNull(codRowsLoader);
+        this.remittanceRowsLoader = Objects.requireNonNull(remittanceRowsLoader);
+        this.remittanceOutcomeReader = Objects.requireNonNull(remittanceOutcomeReader);
         setLayout(new BorderLayout(10, 10));
         setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
 
@@ -119,9 +167,12 @@ public final class PaymentPanel extends JPanel {
 
         tabs.addTab("Phí vận chuyển", feeTab);
         tabs.addTab("Thu COD", buildCodTab());
+        tabs.addTab("Nộp COD", buildRemittanceTab());
         tabs.addChangeListener(event -> {
             if (tabs.getSelectedIndex() == 1 && !codFirstLoadStarted && session.isValid()) {
                 refreshCod();
+            } else if (tabs.getSelectedIndex() == 2 && !remittanceFirstLoadStarted && session.isValid()) {
+                refreshRemittance();
             }
         });
         add(tabs, BorderLayout.CENTER);
@@ -201,6 +252,54 @@ public final class PaymentPanel extends JPanel {
         return codTab;
     }
 
+    private JPanel buildRemittanceTab() {
+        JPanel tab = new JPanel(new BorderLayout(10, 10));
+        tab.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        JLabel title = new JLabel("XÁC NHẬN SHIPPER ĐÃ NỘP COD VỀ CHI NHÁNH");
+        title.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        filters.add(new JLabel("Shipper:"));
+        filters.add(remittanceShipper);
+        filters.add(new JLabel("Mã vận đơn:"));
+        filters.add(remittanceSearch);
+        filters.add(remittanceRefresh);
+        JPanel top = new JPanel(new BorderLayout(0, 10));
+        top.add(title, BorderLayout.NORTH);
+        top.add(filters, BorderLayout.SOUTH);
+        tab.add(top, BorderLayout.NORTH);
+
+        remittanceTable.setRowSorter(new TableRowSorter<>(remittanceModel));
+        remittanceTable.setRowHeight(26);
+        remittanceTable.getTableHeader().setReorderingAllowed(false);
+        remittanceModel.addTableModelListener(e -> {
+            if (e.getColumn() == 0) updateRemittanceTotal();
+        });
+        tab.add(new JScrollPane(remittanceTable), BorderLayout.CENTER);
+
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        controls.add(new JLabel("Phương thức:"));
+        controls.add(remittanceMethod);
+        controls.add(new JLabel("Mã tham chiếu:"));
+        controls.add(remittanceReference);
+        controls.add(remittanceConfirm);
+        JPanel footer = new JPanel(new BorderLayout(0, 5));
+        footer.add(remittanceTotal, BorderLayout.NORTH);
+        footer.add(controls, BorderLayout.CENTER);
+        footer.add(remittanceStatus, BorderLayout.SOUTH);
+        tab.add(footer, BorderLayout.SOUTH);
+
+        remittanceMethod.setRenderer(methodRenderer());
+        remittanceRefresh.addActionListener(e -> refreshRemittance());
+        remittanceConfirm.addActionListener(e -> confirmRemittance());
+        remittanceShipper.addActionListener(e -> filterRemittance());
+        remittanceSearch.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filterRemittance(); }
+            @Override public void removeUpdate(DocumentEvent e) { filterRemittance(); }
+            @Override public void changedUpdate(DocumentEvent e) { filterRemittance(); }
+        });
+        return tab;
+    }
+
     private void refresh() {
         if (busy || !session.isValid()) return;
         runTask(statusLabel, "Đang tải danh sách phí...", feeRowsLoader::call, loaded -> {
@@ -243,6 +342,129 @@ public final class PaymentPanel extends JPanel {
                         "Thanh toán", JOptionPane.INFORMATION_MESSAGE);
             }
         }, refreshCodAfterWrite);
+    }
+
+    private record RemittanceLoad(List<PendingRemittanceRow> rows,
+                                  PaymentService.RemittanceOutcome outcome) { }
+
+    private void refreshRemittance() {
+        if (busy || !session.isValid()) return;
+        remittanceFirstLoadStarted = true;
+        List<RemittanceItem> toReconcile = remittanceOutcomeUnknown ? uncertainRemittanceItems : List.of();
+        runTask(remittanceStatus, "Đang tải danh sách nộp COD...", () -> {
+            PaymentService.RemittanceOutcome outcome = toReconcile.isEmpty() ? null
+                    : remittanceOutcomeReader.read(toReconcile);
+            return new RemittanceLoad(remittanceRowsLoader.call(), outcome);
+        }, loaded -> {
+            remittanceRows = loaded.rows();
+            remittanceOutcomeUnknown = false;
+            uncertainRemittanceItems = List.of();
+            remittanceModel.setRowCount(0);
+            for (PendingRemittanceRow row : remittanceRows) {
+                remittanceModel.addRow(new Object[]{false, row.trackingCode(), row.shipperName(),
+                        row.amount(), DATE_TIME.format(row.collectedAt()), "Chưa nộp"});
+            }
+            Integer previousId = remittanceShipper.getSelectedItem() instanceof ShipperChoice choice
+                    ? choice.id() : null;
+            LinkedHashMap<Integer, String> shippers = new LinkedHashMap<>();
+            for (PendingRemittanceRow row : remittanceRows) shippers.putIfAbsent(row.shipperId(), row.shipperName());
+            remittanceShipper.removeAllItems();
+            for (var shipper : shippers.entrySet()) {
+                remittanceShipper.addItem(new ShipperChoice(shipper.getKey(), shipper.getValue()));
+            }
+            if (previousId != null) {
+                for (int i = 0; i < remittanceShipper.getItemCount(); i++) {
+                    if (remittanceShipper.getItemAt(i).id() == previousId) {
+                        remittanceShipper.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
+            filterRemittance();
+            String detail = loaded.outcome() == null ? "" : loaded.outcome() == PaymentService.RemittanceOutcome.APPLIED
+                    ? " | Lô trước đã được ghi nhận" : " | Lô trước chưa được ghi nhận";
+            remittanceStatus.setText(" " + remittanceRows.size() + " đơn chưa nộp" + detail);
+            if (refreshRemittanceAfterWrite) {
+                refreshRemittanceAfterWrite = false;
+                JOptionPane.showMessageDialog(this, "Đã ghi nhận shipper nộp COD về chi nhánh.",
+                        "Thanh toán", JOptionPane.INFORMATION_MESSAGE);
+            }
+        }, refreshRemittanceAfterWrite);
+    }
+
+    private void filterRemittance() {
+        @SuppressWarnings("unchecked")
+        TableRowSorter<DefaultTableModel> sorter =
+                (TableRowSorter<DefaultTableModel>) remittanceTable.getRowSorter();
+        if (sorter == null) return;
+        for (int i = 0; i < remittanceModel.getRowCount(); i++) remittanceModel.setValueAt(false, i, 0);
+        ShipperChoice choice = (ShipperChoice) remittanceShipper.getSelectedItem();
+        String text = remittanceSearch.getText().trim();
+        sorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
+            @Override public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
+                int index = entry.getIdentifier();
+                if (index < 0 || index >= remittanceRows.size()) return false;
+                PendingRemittanceRow row = remittanceRows.get(index);
+                return choice != null && row.shipperId() == choice.id()
+                        && row.trackingCode().toLowerCase(java.util.Locale.ROOT)
+                        .contains(text.toLowerCase(java.util.Locale.ROOT));
+            }
+        });
+        updateRemittanceTotal();
+    }
+
+    private List<PendingRemittanceRow> selectedRemittanceRows() {
+        List<PendingRemittanceRow> selected = new ArrayList<>();
+        for (int view = 0; view < remittanceTable.getRowCount(); view++) {
+            int modelIndex = remittanceTable.convertRowIndexToModel(view);
+            if (Boolean.TRUE.equals(remittanceModel.getValueAt(modelIndex, 0))) {
+                selected.add(remittanceRows.get(modelIndex));
+            }
+        }
+        return selected;
+    }
+
+    private void updateRemittanceTotal() {
+        List<PendingRemittanceRow> selected = selectedRemittanceRows();
+        BigDecimal total = selected.stream().map(PendingRemittanceRow::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        remittanceTotal.setText("Đã chọn: " + selected.size() + " đơn | Tổng COD: " + total + " đ");
+        updateButtons();
+    }
+
+    private void confirmRemittance() {
+        List<PendingRemittanceRow> selected = selectedRemittanceRows();
+        ShipperChoice shipper = (ShipperChoice) remittanceShipper.getSelectedItem();
+        PaymentMethodCode method = (PaymentMethodCode) remittanceMethod.getSelectedItem();
+        if (selected.isEmpty() || shipper == null || busy || remittanceOutcomeUnknown) return;
+        if (!referenceIsValid(method, remittanceReference, remittanceStatus)) return;
+        String reference = remittanceReference.getText().trim();
+        if (reference.isEmpty()) reference = null;
+        BigDecimal total = selected.stream().map(PendingRemittanceRow::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        StringBuilder message = new StringBuilder("Xác nhận shipper đã nộp COD về chi nhánh?\n")
+                .append("Shipper: ").append(shipper).append("\nSố vận đơn: ").append(selected.size()).append('\n');
+        for (PendingRemittanceRow row : selected) {
+            message.append(row.trackingCode()).append(": ").append(row.amount()).append(" đ\n");
+        }
+        message.append("Tổng: ").append(total).append(" đ\nPhương thức: ").append(methodLabel(method));
+        if (reference != null) message.append("\nMã tham chiếu: ").append(reference);
+        JTextArea details = new JTextArea(message.toString(), Math.min(16, selected.size() + 6), 42);
+        details.setEditable(false);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        if (JOptionPane.showConfirmDialog(this, new JScrollPane(details), "Xác nhận nộp COD",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        List<RemittanceItem> items = selected.stream()
+                .map(row -> new RemittanceItem(row.shipmentId(), row.collectedPaymentId())).toList();
+        CodRemittanceBatchCommand command = new CodRemittanceBatchCommand(shipper.id(), items, method, reference);
+        uncertainRemittanceItems = items;
+        runTask(remittanceStatus, "Đang ghi nhận nộp COD...",
+                () -> service.recordCodRemittanceBatch(command, session), result -> {
+                    refreshRemittanceAfterWrite = true;
+                    remittanceStatus.setText(" Đã lưu. Đang làm mới danh sách...");
+                    refreshRemittance();
+                }, true);
     }
 
     private void filterRows() {
@@ -295,13 +517,23 @@ public final class PaymentPanel extends JPanel {
     }
 
     private void updateButtons() {
-        boolean canSave = !busy && !feeOutcomeUnknown && !codOutcomeUnknown && session.isValid()
+        boolean canSave = !busy && !feeOutcomeUnknown && !codOutcomeUnknown
+                && !remittanceOutcomeUnknown && session.isValid()
                 && PaymentService.canRecordShippingFee(selectedRow());
         receiveButton.setEnabled(canSave);
-        codConfirmButton.setEnabled(!busy && !feeOutcomeUnknown && !codOutcomeUnknown && session.isValid()
+        codConfirmButton.setEnabled(!busy && !feeOutcomeUnknown && !codOutcomeUnknown
+                && !remittanceOutcomeUnknown && session.isValid()
                 && PaymentService.canRecordCod(selectedCodRow()));
+        remittanceConfirm.setEnabled(!busy && !feeOutcomeUnknown && !codOutcomeUnknown
+                && !remittanceOutcomeUnknown && session.isValid() && !selectedRemittanceRows().isEmpty());
         refreshButton.setEnabled(!busy && session.isValid());
         codRefreshButton.setEnabled(!busy && session.isValid());
+        remittanceRefresh.setEnabled(!busy && session.isValid());
+        remittanceShipper.setEnabled(!busy && session.isValid());
+        remittanceSearch.setEnabled(!busy && session.isValid());
+        remittanceTable.setEnabled(!busy && session.isValid());
+        remittanceMethod.setEnabled(!busy && session.isValid());
+        remittanceReference.setEnabled(!busy && session.isValid());
         searchField.setEnabled(!busy && session.isValid());
         table.setEnabled(!busy && session.isValid());
         methodBox.setEnabled(!busy && session.isValid());
@@ -316,9 +548,12 @@ public final class PaymentPanel extends JPanel {
         ShippingFeeRow row = selectedRow();
         PaymentMethodCode method = (PaymentMethodCode) methodBox.getSelectedItem();
         if (row == null || method == null || !PaymentService.canRecordShippingFee(row)) return;
+        if (!referenceIsValid(method, referenceField, statusLabel)) return;
+        String reference = referenceField.getText().trim();
         String message = "Ghi nhận đã thu phí vận chuyển?\n"
-                + "Vận đơn: " + row.trackingCode() + "\nNgười gửi: " + row.senderName()
-                + "\nSố tiền đã chốt: " + row.shippingFee() + "\nPhương thức: " + methodLabel(method);
+                + "Người gửi: " + row.senderName() + " → Chi nhánh\nVận đơn: " + row.trackingCode()
+                + "\nSố tiền đã chốt: " + row.shippingFee() + "\nPhương thức: " + methodLabel(method)
+                + (reference.isEmpty() ? "" : "\nMã tham chiếu: " + reference);
         if (JOptionPane.showConfirmDialog(this, message, "Xác nhận thu phí",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
         FeeReceiptCommand command = new FeeReceiptCommand(row.shipmentId(), method, referenceField.getText());
@@ -334,10 +569,14 @@ public final class PaymentPanel extends JPanel {
         PaymentMethodCode method = (PaymentMethodCode) codMethodBox.getSelectedItem();
         if (row == null || method == null || !PaymentService.canRecordCod(row)
                 || row.deliveredAssignmentId() == null) return;
+        if (!referenceIsValid(method, codReferenceField, codStatusLabel)) return;
+        String reference = codReferenceField.getText().trim();
         String message = "Xác nhận shipper đã thu COD?\n"
-                + "Vận đơn: " + row.trackingCode() + "\nShipper giao thành công: "
-                + row.deliveredShipperName() + "\nSố COD đã chốt: " + row.codAmount()
-                + "\nPhương thức: " + methodLabel(method);
+                + "Người nhận → Shipper giao thành công: "
+                + row.deliveredShipperName() + "\nVận đơn: " + row.trackingCode()
+                + "\nSố COD đã chốt: " + row.codAmount()
+                + "\nPhương thức: " + methodLabel(method)
+                + (reference.isEmpty() ? "" : "\nMã tham chiếu: " + reference);
         if (JOptionPane.showConfirmDialog(this, message, "Xác nhận thu COD",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
         CodCollectionCommand command = new CodCollectionCommand(row.shipmentId(),
@@ -347,6 +586,17 @@ public final class PaymentPanel extends JPanel {
             codStatusLabel.setText(" Đã lưu. Đang làm mới danh sách...");
             refreshCod();
         }, true);
+    }
+
+    private boolean referenceIsValid(PaymentMethodCode method, JTextField field, JLabel status) {
+        try {
+            PaymentService.validateReference(method, field.getText());
+            return true;
+        } catch (PaymentException e) {
+            status.setText(" " + e.getMessage());
+            field.requestFocusInWindow();
+            return false;
+        }
     }
 
     private <T> void runTask(String message, ThrowingSupplier<T> task,
@@ -375,12 +625,18 @@ public final class PaymentPanel extends JPanel {
                     updateButtons();
                     if (!busy && !codFirstLoadStarted && tabs.getSelectedIndex() == 1
                             && session.isValid()) refreshCod();
+                    if (!busy && !remittanceFirstLoadStarted && tabs.getSelectedIndex() == 2
+                            && session.isValid()) refreshRemittance();
                 }
             }
         }.execute();
     }
 
     private void showError(JLabel taskStatus, Throwable failure, boolean afterWrite) {
+        if (taskStatus == remittanceStatus) {
+            showRemittanceError(failure, afterWrite);
+            return;
+        }
         String message;
         boolean codTab = taskStatus == codStatusLabel;
         boolean refreshFailedAfterWrite = codTab ? refreshCodAfterWrite : refreshAfterWrite;
@@ -409,6 +665,26 @@ public final class PaymentPanel extends JPanel {
         if (afterWrite && !feeOutcomeUnknown && !codOutcomeUnknown && !refreshFailedAfterWrite)
             message = "Chưa ghi được khoản thu. " + message;
         taskStatus.setText(" " + message);
+        JOptionPane.showMessageDialog(this, message, "Thanh toán", JOptionPane.WARNING_MESSAGE);
+    }
+
+    private void showRemittanceError(Throwable failure, boolean afterWrite) {
+        String message;
+        if (refreshRemittanceAfterWrite) {
+            refreshRemittanceAfterWrite = false;
+            message = "Đã ghi nhận nộp COD, nhưng chưa tải lại được danh sách. Bấm Làm mới; đừng ghi lại lô này.";
+        } else if (failure instanceof PaymentException payment) {
+            if (PaymentService.OUTCOME_UNKNOWN.equals(payment.getCode())) remittanceOutcomeUnknown = true;
+            message = payment.getMessage();
+        } else if (afterWrite) {
+            remittanceOutcomeUnknown = true;
+            message = "Không rõ kết quả nộp COD. Làm mới tab Nộp COD để đối chiếu từng đơn; không tự ghi lại.";
+        } else if (failure instanceof SQLException) {
+            message = "Không thể tải dữ liệu nộp COD từ SQL Server. Vui lòng thử Làm mới.";
+        } else {
+            message = "Không thể đối chiếu lô COD. Vui lòng kiểm tra dữ liệu trước khi ghi tiếp.";
+        }
+        remittanceStatus.setText(" " + message);
         JOptionPane.showMessageDialog(this, message, "Thanh toán", JOptionPane.WARNING_MESSAGE);
     }
 
