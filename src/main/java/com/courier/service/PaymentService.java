@@ -12,6 +12,7 @@ import com.courier.model.enums.TransactionType;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -87,6 +88,88 @@ public final class PaymentService {
                                        int assignmentId, int shipperId, String shipperName,
                                        BigDecimal amount, LocalDateTime collectedAt) { }
     public enum RemittanceOutcome { APPLIED, NOT_APPLIED }
+
+    public record CodReconciliationFilter(Integer shipperId, LocalDate fromRecordedDate,
+                                          LocalDate toRecordedDate) { }
+    public record CodReconciliationRow(int shipmentId, String trackingCode, int collectedPaymentId,
+                                       int assignmentId, int shipperId, String shipperName,
+                                       LocalDateTime collectionRecordedAt, BigDecimal collectedAmount,
+                                       Integer remittedPaymentId, LocalDateTime remittanceRecordedAt,
+                                       BigDecimal remittedAmount, BigDecimal pendingAmount) { }
+    public record MissingCodRow(int shipmentId, String trackingCode, int assignmentId,
+                                int shipperId, String shipperName, LocalDateTime deliveredAt,
+                                BigDecimal codAmount) { }
+    public record CodReconciliationView(CodReconciliationFilter filter,
+                                        List<CodReconciliationRow> rows, List<MissingCodRow> missingCodRows,
+                                        List<PaymentDAO.ShipperOption> shippers,
+                                        BigDecimal totalCollected, BigDecimal totalRemitted,
+                                        BigDecimal totalPending, LocalDateTime loadedAt) { }
+
+    /** Read-only report: the collection date defines the period, regardless of remittance date. */
+    public CodReconciliationView getCodReconciliation(CodReconciliationFilter filter, AdminSession session)
+            throws SQLException, PaymentException {
+        requireSession(session);
+        if (filter == null || filter.fromRecordedDate() == null || filter.toRecordedDate() == null
+                || filter.shipperId() != null && filter.shipperId() <= 0
+                || filter.fromRecordedDate().isAfter(filter.toRecordedDate())
+                || filter.toRecordedDate().equals(LocalDate.MAX)) {
+            throw error(VALIDATION_ERROR, "Bộ lọc shipper hoặc khoảng ngày thu COD không hợp lệ.");
+        }
+        try (Connection conn = connections.open()) {
+            verifyAdmin(conn, session);
+            List<PaymentDAO.CodReconciliationRow> stored = payments.findCodReconciliationRows(conn,
+                    filter.shipperId(), filter.fromRecordedDate().atStartOfDay(),
+                    filter.toRecordedDate().plusDays(1).atStartOfDay());
+            List<CodReconciliationRow> rows = new ArrayList<>(stored.size());
+            HashSet<Integer> seenShipments = new HashSet<>();
+            BigDecimal collectedTotal = BigDecimal.ZERO;
+            BigDecimal remittedTotal = BigDecimal.ZERO;
+            for (PaymentDAO.CodReconciliationRow row : stored) {
+                if (!seenShipments.add(row.shipmentId()) || row.collectedPaymentId() <= 0
+                        || row.assignmentId() <= 0 || row.shipperId() <= 0
+                        || !"DA_GIAO".equals(row.shipmentStatus())
+                        || !"COMPLETED".equals(row.assignmentStatus())
+                        || !"DELIVERED".equals(row.endReason())
+                        || row.collectedAmount() == null || row.collectedAmount().signum() <= 0
+                        || row.shipmentCodAmount() == null
+                        || row.collectedAmount().compareTo(row.shipmentCodAmount()) != 0
+                        || row.collectedAt() == null) {
+                    throw error(CONFLICT, "Dữ liệu COD đã thu không nhất quán; cần kiểm tra payment và assignment.");
+                }
+                BigDecimal remitted = BigDecimal.ZERO;
+                if (row.remittedPaymentId() != null) {
+                    if (row.remittedPaymentId() <= 0 || !Objects.equals(row.remittedAssignmentId(), row.assignmentId())
+                            || row.remittedAmount() == null || row.remittedAt() == null
+                            || row.remittedAt().isBefore(row.collectedAt())
+                            || row.remittedAmount().compareTo(row.collectedAmount()) != 0) {
+                        throw error(CONFLICT, "Khoản COD đã nộp không khớp khoản đã thu; cần kiểm tra dữ liệu.");
+                    }
+                    remitted = row.remittedAmount();
+                } else if (row.remittedAssignmentId() != null || row.remittedAmount() != null
+                        || row.remittedAt() != null) {
+                    throw error(CONFLICT, "Dữ liệu COD đã nộp không nhất quán.");
+                }
+                collectedTotal = collectedTotal.add(row.collectedAmount());
+                remittedTotal = remittedTotal.add(remitted);
+                rows.add(new CodReconciliationRow(row.shipmentId(), row.trackingCode(), row.collectedPaymentId(),
+                        row.assignmentId(), row.shipperId(), row.shipperName(), row.collectedAt(),
+                        row.collectedAmount(), row.remittedPaymentId(), row.remittedAt(), remitted,
+                        row.collectedAmount().subtract(remitted)));
+            }
+            List<MissingCodRow> missing = new ArrayList<>();
+            HashSet<Integer> seenMissing = new HashSet<>();
+            for (PaymentDAO.MissingCodRow row : payments.findMissingCodRows(conn, filter.shipperId())) {
+                if (!seenMissing.add(row.shipmentId()) || seenShipments.contains(row.shipmentId())) {
+                    throw error(CONFLICT, "Vận đơn thiếu thu COD có lịch sử giao không nhất quán.");
+                }
+                missing.add(new MissingCodRow(row.shipmentId(), row.trackingCode(), row.assignmentId(),
+                        row.shipperId(), row.shipperName(), row.deliveredAt(), row.codAmount()));
+            }
+            return new CodReconciliationView(filter, List.copyOf(rows), List.copyOf(missing),
+                    payments.listReconciliationShippers(conn), collectedTotal, remittedTotal,
+                    collectedTotal.subtract(remittedTotal), LocalDateTime.now());
+        }
+    }
 
     /** Read-only reconciliation after an uncertain commit; never repeats the write. */
     public RemittanceOutcome reconcileCodRemittance(List<RemittanceItem> items, AdminSession session)

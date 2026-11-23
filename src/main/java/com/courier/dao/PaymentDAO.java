@@ -18,6 +18,127 @@ import java.util.Optional;
 
 /** Payment queries and writes; the caller owns the Connection and its transaction. */
 public final class PaymentDAO {
+    public record CodReconciliationRow(int shipmentId, String trackingCode, int collectedPaymentId,
+                                       int assignmentId, int shipperId, String shipperName,
+                                       String shipmentStatus, BigDecimal shipmentCodAmount,
+                                       String assignmentStatus, String endReason,
+                                       BigDecimal collectedAmount, LocalDateTime collectedAt,
+                                       Integer remittedPaymentId, Integer remittedAssignmentId,
+                                       BigDecimal remittedAmount, LocalDateTime remittedAt) { }
+
+    public record MissingCodRow(int shipmentId, String trackingCode, int assignmentId,
+                                int shipperId, String shipperName, BigDecimal codAmount,
+                                LocalDateTime deliveredAt) { }
+
+    public record ShipperOption(int shipperId, String name) { }
+
+    /** One row per collected COD payment. The remittance date never filters the collection period. */
+    public List<CodReconciliationRow> findCodReconciliationRows(Connection conn, Integer shipperId,
+                                                                 LocalDateTime fromInclusive,
+                                                                 LocalDateTime toExclusive) throws SQLException {
+        String sql = """
+                SELECT s.shipment_id, s.tracking_code, s.status AS shipment_status,
+                       s.cod_amount AS shipment_cod_amount,
+                       c.payment_id AS collected_payment_id, c.assignment_id AS collected_assignment_id,
+                       c.amount AS collected_amount, c.recorded_at AS collected_at,
+                       a.shipper_id, sh.name AS shipper_name, a.status AS assignment_status, a.end_reason,
+                       r.payment_id AS remitted_payment_id, r.assignment_id AS remitted_assignment_id,
+                       r.amount AS remitted_amount, r.recorded_at AS remitted_at
+                FROM dbo.payments AS c
+                JOIN dbo.shipments AS s ON s.shipment_id = c.shipment_id
+                JOIN dbo.assignments AS a ON a.assignment_id = c.assignment_id
+                    AND a.shipment_id = c.shipment_id
+                JOIN dbo.shippers AS sh ON sh.shipper_id = a.shipper_id
+                LEFT JOIN dbo.payments AS r ON r.shipment_id = c.shipment_id
+                    AND r.transaction_type = 'COD_REMITTED'
+                WHERE c.transaction_type = 'COD_COLLECTED'
+                  AND c.recorded_at >= ? AND c.recorded_at < ?
+                  AND (? IS NULL OR a.shipper_id = ?)
+                ORDER BY c.recorded_at, c.payment_id
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setTimestamp(1, Timestamp.valueOf(fromInclusive));
+            statement.setTimestamp(2, Timestamp.valueOf(toExclusive));
+            if (shipperId == null) {
+                statement.setNull(3, Types.INTEGER);
+                statement.setNull(4, Types.INTEGER);
+            } else {
+                statement.setInt(3, shipperId);
+                statement.setInt(4, shipperId);
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                List<CodReconciliationRow> rows = new ArrayList<>();
+                while (result.next()) {
+                    int remittedId = result.getInt("remitted_payment_id");
+                    Integer remittedPaymentId = result.wasNull() ? null : remittedId;
+                    int remittedAssignment = result.getInt("remitted_assignment_id");
+                    Integer remittedAssignmentId = result.wasNull() ? null : remittedAssignment;
+                    Timestamp remittedAt = result.getTimestamp("remitted_at");
+                    rows.add(new CodReconciliationRow(result.getInt("shipment_id"),
+                            result.getString("tracking_code"), result.getInt("collected_payment_id"),
+                            result.getInt("collected_assignment_id"), result.getInt("shipper_id"),
+                            result.getNString("shipper_name"), result.getString("shipment_status"),
+                            result.getBigDecimal("shipment_cod_amount"), result.getString("assignment_status"),
+                            result.getString("end_reason"), result.getBigDecimal("collected_amount"),
+                            result.getTimestamp("collected_at").toLocalDateTime(), remittedPaymentId,
+                            remittedAssignmentId, result.getBigDecimal("remitted_amount"),
+                            remittedAt == null ? null : remittedAt.toLocalDateTime()));
+                }
+                return List.copyOf(rows);
+            }
+        }
+    }
+
+    /** Delivered shipments without a confirmed COD collection; no collection-date predicate exists. */
+    public List<MissingCodRow> findMissingCodRows(Connection conn, Integer shipperId) throws SQLException {
+        String sql = """
+                SELECT s.shipment_id, s.tracking_code, a.assignment_id, a.shipper_id,
+                       sh.name AS shipper_name, s.cod_amount,
+                       (SELECT MAX(t.changed_at) FROM dbo.tracking_logs AS t
+                        WHERE t.shipment_id = s.shipment_id AND t.new_status = 'DA_GIAO') AS delivered_at
+                FROM dbo.shipments AS s
+                JOIN dbo.assignments AS a ON a.shipment_id = s.shipment_id
+                    AND a.status = 'COMPLETED' AND a.end_reason = 'DELIVERED'
+                JOIN dbo.shippers AS sh ON sh.shipper_id = a.shipper_id
+                WHERE s.status = 'DA_GIAO' AND s.cod_amount > 0
+                  AND NOT EXISTS (SELECT 1 FROM dbo.payments AS c
+                                  WHERE c.shipment_id = s.shipment_id
+                                    AND c.transaction_type = 'COD_COLLECTED')
+                  AND (? IS NULL OR a.shipper_id = ?)
+                ORDER BY s.shipment_id
+                """;
+        try (PreparedStatement statement = conn.prepareStatement(sql)) {
+            if (shipperId == null) {
+                statement.setNull(1, Types.INTEGER);
+                statement.setNull(2, Types.INTEGER);
+            } else {
+                statement.setInt(1, shipperId);
+                statement.setInt(2, shipperId);
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                List<MissingCodRow> rows = new ArrayList<>();
+                while (result.next()) {
+                    Timestamp deliveredAt = result.getTimestamp("delivered_at");
+                    rows.add(new MissingCodRow(result.getInt("shipment_id"), result.getString("tracking_code"),
+                            result.getInt("assignment_id"), result.getInt("shipper_id"),
+                            result.getNString("shipper_name"), result.getBigDecimal("cod_amount"),
+                            deliveredAt == null ? null : deliveredAt.toLocalDateTime()));
+                }
+                return List.copyOf(rows);
+            }
+        }
+    }
+
+    public List<ShipperOption> listReconciliationShippers(Connection conn) throws SQLException {
+        String sql = "SELECT shipper_id, name FROM dbo.shippers ORDER BY name, shipper_id";
+        try (PreparedStatement statement = conn.prepareStatement(sql);
+             ResultSet result = statement.executeQuery()) {
+            List<ShipperOption> rows = new ArrayList<>();
+            while (result.next()) rows.add(new ShipperOption(result.getInt("shipper_id"), result.getNString("name")));
+            return List.copyOf(rows);
+        }
+    }
+
     public record ShippingFeeRow(int shipmentId, String trackingCode, String senderName,
                                  ShipmentStatus status, BigDecimal shippingFee,
                                  Integer paymentId, PaymentMethodCode method,
