@@ -12,15 +12,21 @@ import com.courier.service.PaymentService.ShippingFeeRow;
 import com.courier.service.PaymentService.PendingRemittanceRow;
 import com.courier.service.PaymentService.RemittanceItem;
 import com.courier.service.PaymentService.CodRemittanceBatchCommand;
+import com.courier.service.PaymentService.CodReconciliationFilter;
+import com.courier.service.PaymentService.CodReconciliationView;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.HierarchyEvent;
 import java.sql.SQLException;
 import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,17 +39,21 @@ import java.util.concurrent.ExecutionException;
 /** P01 fee receipt screen. All JDBC work runs off the Swing event thread. */
 public final class PaymentPanel extends JPanel {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+            .withResolverStyle(ResolverStyle.STRICT);
     private final PaymentService service;
     private final AdminSession session;
     private final Callable<List<ShippingFeeRow>> feeRowsLoader;
     private final Callable<List<CodRow>> codRowsLoader;
     private final Callable<List<PendingRemittanceRow>> remittanceRowsLoader;
     private final RemittanceOutcomeReader remittanceOutcomeReader;
+    private final ReconciliationLoader reconciliationLoader;
     private List<ShippingFeeRow> rows = List.of();
     private List<CodRow> codRows = List.of();
     private boolean firstLoadStarted;
     private boolean codFirstLoadStarted;
     private boolean remittanceFirstLoadStarted;
+    private boolean reconciliationFirstLoadStarted;
     private boolean busy;
     private boolean feeOutcomeUnknown;
     private boolean codOutcomeUnknown;
@@ -82,7 +92,7 @@ public final class PaymentPanel extends JPanel {
     private final JTable codTable = new JTable(codModel);
 
     private record ShipperChoice(int id, String name) {
-        @Override public String toString() { return name + " (SP" + id + ")"; }
+        @Override public String toString() { return id == 0 ? name : name + " (SP" + id + ")"; }
     }
     private final JComboBox<ShipperChoice> remittanceShipper = new JComboBox<>();
     private final JTextField remittanceSearch = new JTextField(16);
@@ -99,10 +109,39 @@ public final class PaymentPanel extends JPanel {
     };
     private final JTable remittanceTable = new JTable(remittanceModel);
 
+    private final JComboBox<ShipperChoice> reconciliationShipper = new JComboBox<>();
+    private final JTextField reconciliationFrom = new JTextField(10);
+    private final JTextField reconciliationTo = new JTextField(10);
+    private final JButton reconciliationQuery = new JButton("Xem đối soát");
+    private final JButton reconciliationRefresh = new JButton("Làm mới");
+    private final JLabel reconciliationTotals = new JLabel("COD đã thu: 0 đ | Đã nộp: 0 đ | Còn phải nộp: 0 đ");
+    private final JLabel reconciliationStatus = new JLabel(" Chọn kỳ thu COD và bấm Xem đối soát.");
+    private final DefaultTableModel reconciliationModel = new DefaultTableModel(
+            new Object[]{"Mã đơn", "Ngày thu COD", "Shipper đã giao", "Đã thu", "Đã nộp", "Còn nộp", "Ngày nộp"}, 0) {
+        @Override public boolean isCellEditable(int row, int column) { return false; }
+        @Override public Class<?> getColumnClass(int column) {
+            return switch (column) {
+                case 1, 6 -> LocalDateTime.class;
+                case 3, 4, 5 -> BigDecimal.class;
+                default -> String.class;
+            };
+        }
+    };
+    private final JTable reconciliationTable = new JTable(reconciliationModel);
+    private final DefaultTableModel missingCodModel = new DefaultTableModel(
+            new Object[]{"Mã đơn", "Shipper đã giao", "COD phải thu", "Ngày giao"}, 0) {
+        @Override public boolean isCellEditable(int row, int column) { return false; }
+        @Override public Class<?> getColumnClass(int column) {
+            return column == 2 ? BigDecimal.class : column == 3 ? LocalDateTime.class : String.class;
+        }
+    };
+    private final JTable missingCodTable = new JTable(missingCodModel);
+
     public PaymentPanel(PaymentService service, AdminSession session) {
         this(service, session, () -> service.listShippingFeeRows(session),
                 () -> service.listCodRows(session), () -> service.listCodPendingRemittance(null, session),
-                items -> service.reconcileCodRemittance(items, session));
+                items -> service.reconcileCodRemittance(items, session),
+                filter -> service.getCodReconciliation(filter, session));
     }
 
     PaymentPanel(PaymentService service, AdminSession session,
@@ -110,11 +149,15 @@ public final class PaymentPanel extends JPanel {
                  Callable<List<CodRow>> codRowsLoader) {
         this(service, session, feeRowsLoader, codRowsLoader,
                 () -> service.listCodPendingRemittance(null, session),
-                items -> service.reconcileCodRemittance(items, session));
+                items -> service.reconcileCodRemittance(items, session),
+                filter -> service.getCodReconciliation(filter, session));
     }
 
     @FunctionalInterface interface RemittanceOutcomeReader {
         PaymentService.RemittanceOutcome read(List<RemittanceItem> items) throws Exception;
+    }
+    @FunctionalInterface interface ReconciliationLoader {
+        CodReconciliationView load(CodReconciliationFilter filter) throws Exception;
     }
 
     PaymentPanel(PaymentService service, AdminSession session,
@@ -122,12 +165,23 @@ public final class PaymentPanel extends JPanel {
                  Callable<List<CodRow>> codRowsLoader,
                  Callable<List<PendingRemittanceRow>> remittanceRowsLoader,
                  RemittanceOutcomeReader remittanceOutcomeReader) {
+        this(service, session, feeRowsLoader, codRowsLoader, remittanceRowsLoader,
+                remittanceOutcomeReader, filter -> service.getCodReconciliation(filter, session));
+    }
+
+    PaymentPanel(PaymentService service, AdminSession session,
+                 Callable<List<ShippingFeeRow>> feeRowsLoader,
+                 Callable<List<CodRow>> codRowsLoader,
+                 Callable<List<PendingRemittanceRow>> remittanceRowsLoader,
+                 RemittanceOutcomeReader remittanceOutcomeReader,
+                 ReconciliationLoader reconciliationLoader) {
         this.service = Objects.requireNonNull(service);
         this.session = Objects.requireNonNull(session);
         this.feeRowsLoader = Objects.requireNonNull(feeRowsLoader);
         this.codRowsLoader = Objects.requireNonNull(codRowsLoader);
         this.remittanceRowsLoader = Objects.requireNonNull(remittanceRowsLoader);
         this.remittanceOutcomeReader = Objects.requireNonNull(remittanceOutcomeReader);
+        this.reconciliationLoader = Objects.requireNonNull(reconciliationLoader);
         setLayout(new BorderLayout(10, 10));
         setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
 
@@ -168,11 +222,14 @@ public final class PaymentPanel extends JPanel {
         tabs.addTab("Phí vận chuyển", feeTab);
         tabs.addTab("Thu COD", buildCodTab());
         tabs.addTab("Nộp COD", buildRemittanceTab());
+        tabs.addTab("Đối soát COD", buildReconciliationTab());
         tabs.addChangeListener(event -> {
             if (tabs.getSelectedIndex() == 1 && !codFirstLoadStarted && session.isValid()) {
                 refreshCod();
             } else if (tabs.getSelectedIndex() == 2 && !remittanceFirstLoadStarted && session.isValid()) {
                 refreshRemittance();
+            } else if (tabs.getSelectedIndex() == 3 && !reconciliationFirstLoadStarted && session.isValid()) {
+                refreshReconciliation();
             }
         });
         add(tabs, BorderLayout.CENTER);
@@ -298,6 +355,157 @@ public final class PaymentPanel extends JPanel {
             @Override public void changedUpdate(DocumentEvent e) { filterRemittance(); }
         });
         return tab;
+    }
+
+    private JPanel buildReconciliationTab() {
+        JPanel tab = new JPanel(new BorderLayout(8, 8));
+        tab.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        JLabel title = new JLabel("ĐỐI SOÁT COD THEO NGÀY ADMIN GHI NHẬN THU");
+        title.setFont(new Font("Segoe UI", Font.BOLD, 17));
+        reconciliationShipper.addItem(new ShipperChoice(0, "Tất cả shipper"));
+        reconciliationShipper.setPreferredSize(new Dimension(190, 26));
+        LocalDate today = LocalDate.now();
+        reconciliationFrom.setText(DATE.format(today.withDayOfMonth(1)));
+        reconciliationTo.setText(DATE.format(today));
+        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        filters.add(new JLabel("Shipper:"));
+        filters.add(reconciliationShipper);
+        filters.add(new JLabel("Từ ngày thu:"));
+        filters.add(reconciliationFrom);
+        filters.add(new JLabel("Đến:"));
+        filters.add(reconciliationTo);
+        filters.add(reconciliationQuery);
+        filters.add(reconciliationRefresh);
+        JPanel top = new JPanel(new BorderLayout(0, 5));
+        top.add(title, BorderLayout.NORTH);
+        top.add(filters, BorderLayout.CENTER);
+        top.add(new JLabel("Kỳ thu theo COD_COLLECTED; khoản nộp ngày khác vẫn tính vào kỳ thu."),
+                BorderLayout.SOUTH);
+        tab.add(top, BorderLayout.NORTH);
+
+        reconciliationTable.setRowSorter(new TableRowSorter<>(reconciliationModel));
+        reconciliationTable.setDefaultRenderer(BigDecimal.class, moneyRenderer());
+        reconciliationTable.setDefaultRenderer(LocalDateTime.class, dateRenderer("Chưa nộp"));
+        reconciliationTable.setRowHeight(25);
+        reconciliationTable.getTableHeader().setReorderingAllowed(false);
+        missingCodTable.setRowSorter(new TableRowSorter<>(missingCodModel));
+        missingCodTable.setDefaultRenderer(BigDecimal.class, moneyRenderer());
+        missingCodTable.setDefaultRenderer(LocalDateTime.class, dateRenderer("—"));
+        missingCodTable.setRowHeight(25);
+        missingCodTable.getTableHeader().setReorderingAllowed(false);
+        JScrollPane detailScroll = new JScrollPane(reconciliationTable);
+        detailScroll.setBorder(BorderFactory.createTitledBorder("COD đã xác nhận thu trong kỳ"));
+        JScrollPane missingScroll = new JScrollPane(missingCodTable);
+        missingScroll.setBorder(BorderFactory.createTitledBorder(
+                "Đã giao — Chưa xác nhận thu COD (không áp dụng kỳ thu bên trên)"));
+        JSplitPane tables = new JSplitPane(JSplitPane.VERTICAL_SPLIT, detailScroll, missingScroll);
+        tables.setResizeWeight(0.68);
+        tables.setDividerLocation(0.68);
+        tab.add(tables, BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new BorderLayout(0, 4));
+        footer.add(reconciliationTotals, BorderLayout.NORTH);
+        footer.add(reconciliationStatus, BorderLayout.SOUTH);
+        tab.add(footer, BorderLayout.SOUTH);
+        reconciliationQuery.addActionListener(e -> refreshReconciliation());
+        reconciliationRefresh.addActionListener(e -> refreshReconciliation());
+        reconciliationShipper.addActionListener(e -> markReconciliationFilterChanged());
+        DocumentListener changed = new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { markReconciliationFilterChanged(); }
+            @Override public void removeUpdate(DocumentEvent e) { markReconciliationFilterChanged(); }
+            @Override public void changedUpdate(DocumentEvent e) { markReconciliationFilterChanged(); }
+        };
+        reconciliationFrom.getDocument().addDocumentListener(changed);
+        reconciliationTo.getDocument().addDocumentListener(changed);
+        return tab;
+    }
+
+    private void markReconciliationFilterChanged() {
+        if (reconciliationFirstLoadStarted && !busy) {
+            reconciliationStatus.setText(" Bộ lọc đã đổi. Bấm Xem đối soát để tải số liệu mới.");
+        }
+    }
+
+    private void refreshReconciliation() {
+        if (busy || !session.isValid()) return;
+        final LocalDate from;
+        final LocalDate to;
+        try {
+            from = LocalDate.parse(reconciliationFrom.getText().trim(), DATE);
+            to = LocalDate.parse(reconciliationTo.getText().trim(), DATE);
+            if (from.isAfter(to)) throw new IllegalArgumentException("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.");
+        } catch (java.time.format.DateTimeParseException e) {
+            reconciliationStatus.setText(" Ngày không hợp lệ; nhập theo dd/MM/yyyy.");
+            return;
+        } catch (IllegalArgumentException e) {
+            reconciliationStatus.setText(" " + e.getMessage());
+            return;
+        }
+        ShipperChoice choice = (ShipperChoice) reconciliationShipper.getSelectedItem();
+        Integer shipperId = choice == null || choice.id() == 0 ? null : choice.id();
+        CodReconciliationFilter filter = new CodReconciliationFilter(shipperId, from, to);
+        reconciliationFirstLoadStarted = true;
+        runTask(reconciliationStatus, "Đang tải đối soát COD...",
+                () -> reconciliationLoader.load(filter), this::showReconciliation, false);
+    }
+
+    private void showReconciliation(CodReconciliationView view) {
+        reconciliationModel.setRowCount(0);
+        for (var row : view.rows()) {
+            reconciliationModel.addRow(new Object[]{row.trackingCode(), row.collectionRecordedAt(),
+                    row.shipperName() + " (SP" + row.shipperId() + ")", row.collectedAmount(),
+                    row.remittedAmount(), row.pendingAmount(), row.remittanceRecordedAt()});
+        }
+        missingCodModel.setRowCount(0);
+        for (var row : view.missingCodRows()) {
+            missingCodModel.addRow(new Object[]{row.trackingCode(), row.shipperName() + " (SP" + row.shipperId() + ")",
+                    row.codAmount(), row.deliveredAt()});
+        }
+        Integer previousId = reconciliationShipper.getSelectedItem() instanceof ShipperChoice selected
+                ? selected.id() : 0;
+        reconciliationShipper.removeAllItems();
+        reconciliationShipper.addItem(new ShipperChoice(0, "Tất cả shipper"));
+        for (var option : view.shippers()) {
+            reconciliationShipper.addItem(new ShipperChoice(option.shipperId(), option.name()));
+        }
+        for (int i = 0; i < reconciliationShipper.getItemCount(); i++) {
+            if (reconciliationShipper.getItemAt(i).id() == previousId) {
+                reconciliationShipper.setSelectedIndex(i);
+                break;
+            }
+        }
+        reconciliationTotals.setText("COD đã thu: " + money(view.totalCollected()) + " | Đã nộp: "
+                + money(view.totalRemitted()) + " | Còn phải nộp: " + money(view.totalPending()));
+        reconciliationStatus.setText(" Đã tải " + view.rows().size() + " khoản thu; "
+                + view.missingCodRows().size() + " đơn chưa xác nhận thu. Lúc " + DATE_TIME.format(view.loadedAt()) + ".");
+    }
+
+    private static String money(BigDecimal amount) {
+        return java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag("vi-VN"))
+                .format(amount) + " đ";
+    }
+
+    private static DefaultTableCellRenderer moneyRenderer() {
+        return new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable table, Object value,
+                    boolean selected, boolean focused, int row, int column) {
+                super.getTableCellRendererComponent(table, value, selected, focused, row, column);
+                setHorizontalAlignment(SwingConstants.RIGHT);
+                setText(value instanceof BigDecimal amount ? money(amount) : "");
+                return this;
+            }
+        };
+    }
+
+    private static DefaultTableCellRenderer dateRenderer(String emptyText) {
+        return new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable table, Object value,
+                    boolean selected, boolean focused, int row, int column) {
+                super.getTableCellRendererComponent(table, value, selected, focused, row, column);
+                setText(value instanceof LocalDateTime date ? DATE_TIME.format(date) : emptyText);
+                return this;
+            }
+        };
     }
 
     private void refresh() {
@@ -534,6 +742,11 @@ public final class PaymentPanel extends JPanel {
         remittanceTable.setEnabled(!busy && session.isValid());
         remittanceMethod.setEnabled(!busy && session.isValid());
         remittanceReference.setEnabled(!busy && session.isValid());
+        reconciliationQuery.setEnabled(!busy && session.isValid());
+        reconciliationRefresh.setEnabled(!busy && session.isValid());
+        reconciliationShipper.setEnabled(!busy && session.isValid());
+        reconciliationFrom.setEnabled(!busy && session.isValid());
+        reconciliationTo.setEnabled(!busy && session.isValid());
         searchField.setEnabled(!busy && session.isValid());
         table.setEnabled(!busy && session.isValid());
         methodBox.setEnabled(!busy && session.isValid());
@@ -627,12 +840,21 @@ public final class PaymentPanel extends JPanel {
                             && session.isValid()) refreshCod();
                     if (!busy && !remittanceFirstLoadStarted && tabs.getSelectedIndex() == 2
                             && session.isValid()) refreshRemittance();
+                    if (!busy && !reconciliationFirstLoadStarted && tabs.getSelectedIndex() == 3
+                            && session.isValid()) refreshReconciliation();
                 }
             }
         }.execute();
     }
 
     private void showError(JLabel taskStatus, Throwable failure, boolean afterWrite) {
+        if (taskStatus == reconciliationStatus) {
+            String message = failure instanceof PaymentException payment ? payment.getMessage()
+                    : failure instanceof SQLException ? "Không thể đọc đối soát từ SQL Server."
+                    : "Không thể tải đối soát COD.";
+            reconciliationStatus.setText(" Lỗi tải; dữ liệu cũ đang hiển thị. " + message);
+            return;
+        }
         if (taskStatus == remittanceStatus) {
             showRemittanceError(failure, afterWrite);
             return;
