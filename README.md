@@ -1,6 +1,6 @@
 # Courier Management System v1.3
 
-> **Cập nhật seed sau C05:** `sql/02_sample_data.sql` hiện tạo dữ liệu mở rộng (25 khách, 12 xe, 10 Shipper, 40 vận đơn). Hướng dẫn cài B04, số dòng 5/3/4/0 và `CustomerJdbcSmoke` ở các mục lịch sử bên dưới chỉ dành cho bộ seed B04 cũ; không chạy test B04 trên database dùng seed mới. Xem [hướng dẫn SQL hiện tại](sql/README.md) để tạo database mới và chạy schema → seed.
+> **Seed hiện hành:** [sql/02_sample_data.sql](sql/02_sample_data.sql) là Realistic Demo Data v1.1, gồm 40 khách, 12 shipper, 14 xe và 150 vận đơn. Cài trên database demo mới, trống, rồi chạy [audit](sql/tests/demo_realistic_checks.sql). [Hướng dẫn SQL](sql/README.md) có các bước UTF-8 và guard database. Các mục B03–B06 bên dưới ghi lại kết quả lịch sử, không phải kết quả của seed hiện hành.
 
 Đồ án kết thúc học phần **Lập trình hướng đối tượng (OOP)** và **Cơ sở dữ liệu (Database)** của nhóm **4 sinh viên**, dùng **Java 21, Java Swing, Maven, JDBC và Microsoft SQL Server**.
 
@@ -16,7 +16,7 @@ Phạm vi đã chốt: một loại tài khoản **Admin**, 9 menu (Dashboard, K
 | B05 | ConnectionFactory, Customer model, CustomerDAO; Java/JDBC đọc được 5 khách hàng thật |
 | B06 | 9 enum dùng chung, 33 mã, khớp 12 miền mã SQL; chủ dự án xác nhận PR đã merge vào develop |
 
-**Chưa bắt đầu Giai đoạn 3.** LoginFrame hiện chỉ mở giao diện chính khi nhấn nút, chưa xác thực tài khoản trong database. Dashboard/CustomerPanel còn dữ liệu minh họa trong bộ nhớ; UI chưa tích hợp danh sách JDBC. CRUD thật, Service, điều phối, tracking, tính phí và thanh toán/COD vẫn là công việc các giai đoạn sau. Tài khoản Admin seed không chứng minh chức năng đăng nhập đã hoàn thành.
+**Mục trên là mốc lịch sử cuối Giai đoạn 2.** Hiện ứng dụng đã có xác thực Admin, các phân hệ Swing và dữ liệu thật từ SQL Server. Các con số B04/B05 không mô tả seed demo hiện hành.
 
 Tài liệu này hướng dẫn cài trên máy mới. Việc một thành viên khác clone và chạy lại vẫn cần được kiểm chứng; chưa coi toàn bộ Giai đoạn 2 đã nghiệm thu chỉ vì các bước dưới đây đã được viết.
 
@@ -66,33 +66,15 @@ Các lệnh terminal trong README được chạy từ **thư mục gốc chứa
 
 Cổng **1433** trong file mẫu chỉ là giá trị phổ biến. **1434** là cổng từng chạy thành công trên máy chủ dự án, không bắt buộc trên máy thành viên khác. Nếu SQL Server ở máy khác, cần quyền truy cập mạng/firewall phù hợp với cổng được cấp.
 
-### 4.2. Dựng schema và seed bằng SSMS
+### 4.2. Dựng schema và seed demo
 
-Dùng ví dụ **`CourierManagement_B04_Test_Setup01`** để phù hợp với bộ kiểm tra B04. Nếu tên đã tồn tại, chọn hậu tố mới; không DROP hoặc xóa database cũ để cài lại.
+1. Tạo database **mới, trống**, tên `CourierManagement_Demo_<hậu_tố>`, ví dụ `CourierManagement_Demo_Member01`. Không dùng lại database đã có dữ liệu.
+2. Chạy toàn bộ [sql/01_schema.sql](sql/01_schema.sql) trên đúng database. Kiểm tra 9 bảng/71 cột.
+3. Chạy toàn bộ [sql/02_sample_data.sql](sql/02_sample_data.sql) **một lần** với biến SQLCMD `ApprovedDatabase` trùng chính xác tên database. Với `sqlcmd`, dùng `-f 65001 -b` để đọc đúng UTF-8; trong SSMS, bật SQLCMD Mode và đặt `:setvar ApprovedDatabase "CourierManagement_Demo_Member01"` trước khi dùng `:r` tới file seed.
+4. Chạy [sql/tests/demo_realistic_checks.sql](sql/tests/demo_realistic_checks.sql) với cùng biến và đối chiếu tiếng Việt, trạng thái, lịch sử, thanh toán. Seed mới có 1 Admin, 3 dịch vụ, 40 khách, 12 shipper, 14 xe và 150 vận đơn.
+5. Cấu hình JDBC local tới database mới rồi chạy ứng dụng. Xem [hướng dẫn SQL đầy đủ](sql/README.md) và [kịch bản demo](docs/demo-data/DEMO_SCENARIOS.md).
 
-1. Trong Object Explorer, nhấp phải **Databases → New Database…**, nhập tên mới ở trên và OK. Database phải mới, trống, dành riêng cho lần cài này.
-2. Mở [sql/01_schema.sql](sql/01_schema.sql) bằng **File → Open → File**. Chọn database vừa tạo trong ô database trên thanh công cụ. Kiểm tra đúng tên trước khi chạy.
-3. Bỏ vùng đang bôi đen nếu có, nhấn **Execute/F5** để chạy **toàn bộ file**. Đây là schema hoàn chỉnh **B02+B03**, đã có PK/FK/CHECK/UNIQUE/index; không cần chạy một file B03 bổ sung. Script không tự tạo/chuyển database và sẽ từ chối nếu đã có bảng dự án.
-4. Chỉ khi schema thành công mới mở [sql/02_sample_data.sql](sql/02_sample_data.sql), chọn lại đúng database mới ở tab đó và chạy toàn bộ. Mỗi tab SSMS có thể đang chọn database khác nhau.
-5. Seed phải hoàn thành với số dòng **1 Admin, 3 dịch vụ, 5 khách hàng, 3 xe, 4 shipper**. Bốn bảng shipments, assignments, tracking_logs, payments vẫn trống.
-6. Mở [sql/tests/b04_sample_data_tests.sql](sql/tests/b04_sample_data_tests.sql), chọn cùng database đã seed và chạy toàn bộ. Mong đợi **13 PASS, 0 FAIL, 0 transaction mở** cùng các bảng kết quả tiếng Việt.
-7. Xác minh nhanh trong New Query của chính database đó:
-
-```sql
-SELECT DB_NAME() AS current_database, @@TRANCOUNT AS open_transactions;
-SELECT COUNT(*) AS user_tables FROM sys.tables WHERE is_ms_shipped = 0;
-SELECT COUNT(*) AS user_columns
-FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id
-WHERE t.is_ms_shipped = 0;
-SELECT customer_id, name, email, address, is_active, created_at
-FROM dbo.customers ORDER BY customer_id;
-```
-
-Kết quả: đúng tên database, **0 transaction mở, 9 bảng, 71 cột**; năm khách hàng gồm Nguyễn Văn An, Trần Thị Bích, Lê Minh Đức, Phạm Ngọc Hà, Đặng Thu Thảo, với **2 email NULL và 1 inactive**. Tên/địa chỉ phải giữ đủ dấu. Trong Object Explorer có thể Refresh → Tables để xem đủ chín bảng dbo.
-
-Seed B04 **không idempotent**: chạy lần hai sẽ báo **54003**, không tự cập nhật hoặc bỏ qua từng dòng. Script cũng chặn `CourierManagementDB`, database hệ thống và tên theo tiền tố `CourierManagement_B03_`; vì vậy không dùng các tên này cho luồng cài mới trên.
-
-**Không chạy test B03 trên database đã seed.** B03 cần database riêng theo mẫu `CourierManagement_B03_Test_<hậu_tố>` và cả chín bảng trống. Hướng dẫn SQL, bảng giá baseline và cách tách B03/B04 xem [sql/README.md](sql/README.md).
+`b04_sample_data_tests.sql` và `CustomerJdbcSmoke` chỉ dành cho baseline B04 cũ (5 khách, 0 vận đơn); không chạy chúng trên seed demo. Bộ seed 25 khách/40 vận đơn trước đây được giữ riêng làm [fixture kiểm thử](sql/tests/fixtures/02_extended_seed_legacy.sql).
 
 ## 5. Cấu hình JDBC
 
@@ -107,7 +89,7 @@ Nếu `config.properties` đã tồn tại, mở và đối chiếu thay vì sao
 ```properties
 db.server=localhost
 db.port=1433
-db.database=CourierManagement_B04_Test_Setup01
+db.database=CourierManagement_Demo_Member01
 db.integratedSecurity=true
 db.encrypt=true
 db.trustServerCertificate=true
@@ -120,7 +102,7 @@ db.loginTimeout=5
 |---|---|
 | db.server | Hostname/IP của SQL Server, ví dụ localhost; không gắn tiền tố tcp: hoặc port vào đây |
 | db.port | Cổng TCP dạng số, 1–65535; với named instance dùng host và cổng của instance đó |
-| db.database | Tên chính xác database đã dựng schema và seed B04; Java không tự chọn database mặc định |
+| db.database | Tên chính xác database đã dựng schema và seed demo; Java không tự chọn database mặc định |
 | db.integratedSecurity | true: tài khoản Windows chạy Java, NativeAuthentication; false: dùng SQL login |
 | db.encrypt | true bật mã hóa kết nối TLS; mặc định code là true |
 | db.trustServerCertificate | true bỏ xác minh chứng chỉ, chỉ dùng local/lab khi phù hợp; dùng false với chứng chỉ tin cậy. File mẫu là true, mặc định code khi thiếu thuộc tính là false |
@@ -169,13 +151,13 @@ Trong IntelliJ: **Maven → Lifecycle → verify**. Hoặc từ terminal đã c�
 mvn verify
 ```
 
-Mong đợi **BUILD SUCCESS**. Lệnh này biên dịch cả source chính và test source; hai smoke chương trình main hiện có **không tự chạy qua Maven Verify**. Build thành công chưa chứng minh JDBC kết nối được.
+Mong đợi **BUILD SUCCESS**. Lệnh này biên dịch cả source chính và test source; các smoke có phương thức `main` **không tự chạy qua Maven Verify**. Build thành công chưa chứng minh JDBC kết nối được.
 
 ### Swing nền
 
-Mở [Main.java](src/main/java/com/courier/Main.java), chạy main `com.courier.Main`. Mong đợi LoginFrame; nhấn Đăng nhập mở MainFrame có 9 menu. Nút này hiện chưa kiểm tra tài khoản/mật khẩu trong DB. CustomerPanel/Dashboard đang dùng dữ liệu minh họa, không dùng chúng làm bằng chứng đã đọc SQL Server.
+Mở [Main.java](src/main/java/com/courier/Main.java), chạy main `com.courier.Main`. Đăng nhập bằng Admin hợp lệ của database đang cấu hình; MainFrame có 9 menu. Kiểm tra dữ liệu thực tế ở Dashboard, Khách hàng, Vận đơn và Báo cáo. Nếu không biết mật khẩu seed, không lưu mật khẩu rõ vào repository.
 
-### CustomerJdbcSmoke — chạy riêng để kiểm tra dữ liệu thật
+### CustomerJdbcSmoke — kiểm thử lịch sử B04, không dùng cho seed demo
 
 Sau Verify, mở [CustomerJdbcSmoke.java](src/test/java/com/courier/dao/CustomerJdbcSmoke.java) và chạy main. Trong **Run → Edit Configurations**, đặt:
 
@@ -232,7 +214,7 @@ B06 PASS: 9 unique enums, 33 exact codes, 12 SQL domains; values/name/valueOf an
 | Expected exactly five B04 customers / dữ liệu khác expected | Chọn database mới đã seed đúng B04, chưa sửa hồ sơ; kiểm tra 2 NULL và 1 inactive |
 | CommonEnumsSmoke không tìm sql/01_schema.sql | Đặt working directory ở gốc repository, hoặc truyền đường dẫn gốc làm argument |
 | Không tìm class smoke | Reload Maven, chạy verify, chọn đúng module có test classes; không chỉ dùng target/classes cho chương trình trong src/test/java |
-| Seed báo 54001 / 54003 hoặc test B04 báo sai tên | Dùng database mới CourierManagement_B04_Test_<hậu_tố>, chưa có dữ liệu; xem điều kiện từng script trong SQL README |
+| Seed báo 57001 / 57005 | Dùng database demo mới, đúng `ApprovedDatabase` và cả chín bảng trống; xem [SQL README](sql/README.md). Test B04 cần fixture riêng |
 
 ## 9. Cấu trúc và kiến trúc
 
@@ -262,7 +244,7 @@ flowchart LR
     Service --> Model[Model / Strategy / Factory]
 ```
 
-Service và phần lớn module trong sơ đồ còn là thiết kế; hiện có ví dụ CustomerDAO đọc dữ liệu. Không đặt SQL vào UI. Phần kế thừa Java không làm phát sinh bảng SQL mới.
+Các phân hệ triển khai theo UI → Service → DAO; không đặt SQL vào UI. Phần kế thừa Java không làm phát sinh bảng SQL mới.
 
 ## 10. Git Workflow và bảo mật
 
@@ -293,7 +275,7 @@ Service và phần lớn module trong sơ đồ còn là thiết kế; hiện c�
 | SQL | [Thứ tự chạy và tách database kiểm thử](sql/README.md) |
 | Tài liệu lịch sử | [Decision Log](docs/planning/DECISION_LOG.md), [Design Checklist](docs/planning/DESIGN_CHECKLIST.md) |
 
-Một số báo cáo giữ nhãn tiến độ tại thời điểm soạn. Bối cảnh hiện hành do chủ dự án xác nhận: D01–D06 và B01–B06 đã được triển khai theo các kết quả nêu ở mục 1, B06 đã merge vào develop; Giai đoạn 3 chưa bắt đầu.
+Các báo cáo B01–B06 bên dưới giữ nguyên bối cảnh và kết quả tại thời điểm soạn. Hướng dẫn seed hiện hành nằm ở [sql/README.md](sql/README.md).
 
 ## 12. Kiểm chứng hướng dẫn và bàn giao máy thứ hai
 
@@ -312,9 +294,9 @@ Các kết quả SQL B03/B04 lịch sử nằm trong báo cáo tương ứng; ch
 Trên máy thành viên khác, cần ghi lại đủ các kết quả sau trước khi chốt điều kiện Giai đoạn 2:
 
 - [ ] Clone develop, dùng JDK 21 và Maven Verify đạt BUILD SUCCESS.
-- [ ] Tạo database mới theo mục 4, schema có 9 bảng/71 cột, seed/test B04 đạt 13/13 và tiếng Việt chính xác.
-- [ ] Cấu hình server/port/database và DLL của chính máy đó; CustomerJdbcSmoke đọc đủ 5 khách hàng, 2 email NULL, 1 inactive, báo B05 PASS.
+- [ ] Tạo database demo mới theo mục 4, schema có 9 bảng/71 cột, seed chính thức và audit demo PASS, tiếng Việt chính xác.
+- [ ] Cấu hình server/port/database và DLL của chính máy đó; xác minh ứng dụng đọc được dữ liệu demo thật. `CustomerJdbcSmoke` chỉ áp dụng cho database B04 lịch sử.
 - [ ] CommonEnumsSmoke đạt 9 enum/33 mã/12 miền SQL.
-- [ ] Main mở được Swing nền; phân biệt UI demo với chức năng dữ liệu thật.
+- [ ] Đăng nhập Admin, mở MainFrame và kiểm tra dữ liệu thật ở chín phân hệ.
 
 **Chưa có bằng chứng chạy toàn bộ quy trình trên máy thành viên khác.** Không suy ra việc nghiệm thu chung từ README hoặc chỉ từ Maven Verify.
