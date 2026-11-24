@@ -1,4 +1,4 @@
-﻿/* B04 - Kiem tra CHI DOC sau 01_schema.sql + 02_sample_data.sql.
+﻿/* B04 lich su - Kiem tra CHI DOC tren database co seed B04 goc (5 khach, 0 don).
  * Chay toan bo tren database CourierManagement_B04_Test_<suffix> trong SSMS.
  * Khong seed/sua/xoa du lieu; khong chay bo test B03 tren DB da seed.
  * BCrypt o day chi kiem tra dinh dang; checkpw that duoc ghi rieng trong bao cao.
