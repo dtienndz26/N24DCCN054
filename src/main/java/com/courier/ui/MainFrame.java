@@ -5,6 +5,7 @@ import com.courier.service.AuthenticationService;
 import com.courier.service.CustomerService;
 import com.courier.service.DispatchService;
 import com.courier.service.PaymentService;
+import com.courier.service.ReportService;
 import com.courier.service.ShipperService;
 import com.courier.service.ShipmentService;
 import com.courier.service.TrackingService;
@@ -101,12 +102,13 @@ public class MainFrame extends JFrame {
         // Tạo các màn hình chức năng
         VehicleService vehicleService = new VehicleService();
         CustomerService customerService = new CustomerService();
+        ReportService reportService = new ReportService();
         for (String function : functions) {
 
             JPanel panel;
 
             if (function.equals("Dashboard")) {
-                panel = new DashboardPanel();
+                panel = new DashboardPanel(reportService, session);
             }else if(function.equals("Khách hàng")){
                 panel = new CustomerPanel(customerService, session);
             }else if(function.equals("Shipper")){
@@ -121,6 +123,8 @@ public class MainFrame extends JFrame {
                 panel = new TrackingPanel(new TrackingService(), session);
             }else if(function.equals("Thanh toán / COD")){
                 panel = new PaymentPanel(new PaymentService(), session);
+            }else if(function.equals("Báo cáo")){
+                panel = new ReportPanel(reportService, session);
             }
             else {
                 panel = new JPanel(new BorderLayout());
