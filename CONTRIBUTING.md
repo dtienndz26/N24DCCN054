@@ -2,7 +2,7 @@
 
 ## Nguyên tắc
 
-Repository dùng chung cho 4 thành viên. **Chưa mời thành viên ở giai đoạn chuẩn bị ban đầu**. Sau khi nhóm tham gia, mọi công việc đi qua nhánh tính năng + Pull Request.
+Repository dùng chung cho 4 thành viên. Sau khi nhóm tham gia, mọi công việc đi qua nhánh tính năng + Pull Request.
 
 ### Quy trình một công việc
 
