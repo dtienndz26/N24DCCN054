@@ -1,22 +1,3 @@
-/*
- * Courier Management System v1.3 - Implementation Plan v1.0 - B02+B03
- * Microsoft SQL Server (T-SQL), SQL Server 2012 tro len.
- *
- * Nguon: docs/erd/relational-model.md,
- *        docs/design/data-dictionary.md, docs/design/decisions.md.
- * Pham vi: 9 bang, 71 cot; kieu/NULL/IDENTITY/computed/DEFAULT da chot.
- * B03: PK, FK NO ACTION, CHECK, UNIQUE va index theo D03/D04.
- * DEFAULT duoc khai bao tai B02 theo tu dien; khong thay the CHECK.
- * B04 CHUA THUC HIEN: khong INSERT du lieu mau/tai khoan/dich vu.
- *
- * Cach chay: mo cua so query moi, chon database du an TRONG trong SSMS,
- * roi chay TOAN BO file. Khong chay trong transaction cua lenh khac.
- * Khong tu tao/chuyen database, khong DROP/sua bang co san, khong seed.
- * File dung mot batch, khong co GO; khong chay tung doan CREATE TABLE.
- * Thoi gian mac dinh lay tu SQL Server; server demo phai dung UTC+7.
- * Kiem thu/rang gioi Service: docs/planning/B03_CONSTRAINTS_NOTES.md.
- */
-
 SET NOCOUNT ON;
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;

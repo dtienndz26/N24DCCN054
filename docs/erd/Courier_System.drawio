@@ -552,7 +552,7 @@
             <mxPoint x="-230" y="200" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="iAi7GEWrJGNcYIYSIkHB-17" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;" value="shipment_id" vertex="1">
+        <mxCell id="iAi7GEWrJGNcYIYSIkHB-17" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;fontStyle=4" value="shipment_id" vertex="1">
           <mxGeometry height="70" width="100" x="60" y="370" as="geometry" />
         </mxCell>
         <mxCell id="iAi7GEWrJGNcYIYSIkHB-18" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;" value="tracking_code" vertex="1">
@@ -612,7 +612,7 @@
         <mxCell id="WgMcIcmlkKrJrDsUBNS3-7" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;" value="new_status" vertex="1">
           <mxGeometry height="80" width="120" x="940" y="570" as="geometry" />
         </mxCell>
-        <mxCell id="WgMcIcmlkKrJrDsUBNS3-8" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;fontStyle=4" value="trạcking_id" vertex="1">
+        <mxCell id="WgMcIcmlkKrJrDsUBNS3-8" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;fontStyle=4" value="tracking_id" vertex="1">
           <mxGeometry height="80" width="120" x="560" y="490" as="geometry" />
         </mxCell>
         <mxCell id="WgMcIcmlkKrJrDsUBNS3-9" parent="1" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;" value="changed_at" vertex="1">

@@ -13,7 +13,7 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Optional;
 
-/** Verifies application accounts; SQL Server credentials remain in ConnectionFactory. */
+
 public final class AuthenticationService {
     private final AdminDAO adminDAO = new AdminDAO();
     private final ConnectionProvider connections;
@@ -27,17 +27,11 @@ public final class AuthenticationService {
         this.connections = connections;
     }
 
-    /** Invalidates only the supplied in-memory session; repeated logout needs no JDBC. */
     public void logout(AdminSession session) {
         if (session != null) session.invalidate();
     }
 
-    /**
-     * Takes ownership of password and clears it on every exit, including errors.
-     * Returns empty for invalid input, unknown/inactive accounts or a wrong password.
-     * @throws SQLDataException if the stored password hash is invalid or unsupported
-     * @throws SQLException if opening, querying or closing the connection fails
-     */
+
     public Optional<AdminSession> login(String username, char[] password) throws SQLException {
         try {
             if (username == null || password == null || password.length == 0 || password.length > 72) {
